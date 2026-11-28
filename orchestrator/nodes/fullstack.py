@@ -173,8 +173,10 @@ def local_test_runner(
     else:
         backend_dir = cfg.repo_root / "backend"
         if _has_backend_tests(backend_dir):
+            venv_python = backend_dir / ".venv" / "bin" / "python"
+            py_exec = str(venv_python) if venv_python.is_file() else sys.executable
             res = subprocess.run(
-                [sys.executable, "-m", "pytest"],
+                [py_exec, "-m", "pytest"],
                 cwd=str(backend_dir),
                 capture_output=True,
                 text=True,

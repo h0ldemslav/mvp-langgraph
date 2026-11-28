@@ -19,7 +19,13 @@ from nodes.fullstack import fullstack_worker
 from nodes.team_lead import load_backlog, save_backlog, team_lead_plan
 from run import run_step_or_resume, save_run_metrics
 from state import create_initial_state
-from tools import extract_openapi_excerpt, is_path_allowed, make_worker_tools, write_slice_file
+from tools import (
+    extract_openapi_excerpt,
+    is_path_allowed,
+    make_worker_tools,
+    sanitize_allowed_paths,
+    write_slice_file,
+)
 
 
 def _make_slice(
@@ -284,9 +290,51 @@ def test_allowed_paths_write_guardrail(temp_workspace: Settings):
     # Shared scaffold file remains untouched
     assert (temp_workspace.repo_root / "frontend/package.json").read_text(encoding="utf-8") == '{"name": "fe"}\n'
 
-    # Worker tool wrapper enforces read-only on shared files and write guardrail
+    # Even if allowed_paths is misconfigured/injected with broad or sensitive entries,
+    # the worker write ceiling and internal read blocks still hold.
+    broad_allowed = [".", "orchestrator/", "specs/", "semester-project-copy/", ".github/", "backlog.json"]
+    assert sanitize_allowed_paths(broad_allowed, repo_root=temp_workspace.repo_root) == []
+    for protected in (
+        "orchestrator/run.py",
+        "specs/openAPI.yaml",
+        "semester-project-copy/intervention-log.csv",
+        ".github/workflows/ci.yml",
+        "backlog.json",
+        "checkpoints.db",
+        "README.md",
+    ):
+        res = write_slice_file(
+            protected,
+            "hacked",
+            broad_allowed,
+            repo_root=temp_workspace.repo_root,
+        )
+        assert not res.startswith("OK:"), f"Expected protected block for {protected}, got: {res}"
+
+    # Symlink escape and wildcard rejection
+    symlink_target = temp_workspace.repo_root / "backend/app/auth/link_out.py"
+    symlink_target.symlink_to("/etc/passwd")
+    assert not write_slice_file(
+        "backend/app/auth/link_out.py",
+        "x",
+        allowed_paths,
+        repo_root=temp_workspace.repo_root,
+    ).startswith("OK:")
+    assert not write_slice_file(
+        "backend/app/auth/*.py",
+        "x",
+        allowed_paths,
+        repo_root=temp_workspace.repo_root,
+    ).startswith("OK:")
+
+    # Worker tool wrapper enforces read-only on shared files, blocks internal orchestrator reads, and enforces write guardrail
+    (temp_workspace.repo_root / "orchestrator").mkdir(exist_ok=True)
+    (temp_workspace.repo_root / "orchestrator/.env").write_text("GOOGLE_API_KEY=secret\n")
+    (temp_workspace.repo_root / "orchestrator/run.py").write_text("# internal\n")
     tools = {t.name: t for t in make_worker_tools(allowed_paths, repo_root=temp_workspace.repo_root)}
     assert '"name": "fe"' in tools["read_file"].invoke({"file_path": "frontend/package.json"})
+    assert "blocked" in tools["read_file"].invoke({"file_path": "orchestrator/.env"}).lower()
+    assert "blocked" in tools["read_file"].invoke({"file_path": "orchestrator/run.py"}).lower()
     write_err = tools["write_file"].invoke(
         {"file_path": "frontend/package.json", "content": "{}"}
     )

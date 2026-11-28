@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -9,17 +10,44 @@ from langchain_core.tools import BaseTool, tool
 from config import REPO_ROOT
 
 IGNORED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"})
-SENSITIVE_NAMES = frozenset({".git", ".env"})
+SENSITIVE_READ_SEGMENTS = frozenset(
+    {".git", ".venv", "node_modules", "__pycache__", "orchestrator",}
+)
+FORBIDDEN_WRITE_SEGMENTS = frozenset(
+    {
+        ".git",
+        ".github",
+        ".venv",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        "orchestrator",
+        "specs",
+    }
+)
+FORBIDDEN_WRITE_FILES = frozenset(
+    {"backlog.json", "checkpoints.db", "checkpoints.db-wal", "checkpoints.db-shm"}
+)
+WORKER_WRITE_ROOT_DIRS = frozenset({"backend", "frontend", "docs"})
+WORKER_WRITE_ROOT_FILES = frozenset({"docker-compose.yml", "docker-compose.yaml"})
+MAX_READ_CHARS = 32000
 
 
-def _has_sensitive_segment(rel_path: Path) -> bool:
-    for part in rel_path.parts:
-        if part in SENSITIVE_NAMES or part.startswith(".env.") and part != ".env.example":
-            return True
+def _is_env_secret(part: str, *, allow_example: bool) -> bool:
+    if part == ".env":
+        return True
+    if part.startswith(".env."):
+        return not (allow_example and part == ".env.example")
     return False
 
 
-def _validate_relative_path(raw_path: str, repo_root: Path) -> tuple[Path | None, str]:
+def _validate_relative_path(
+    raw_path: str,
+    repo_root: Path,
+    *,
+    allow_env_example: bool = True,
+    block_internal_read_dirs: bool = False,
+) -> tuple[Path | None, str]:
     """Validate that raw_path is relative, has no '..' traversal, and resolves inside repo_root."""
     if not raw_path or not raw_path.strip():
         return None, "Error: File path must not be empty."
@@ -27,20 +55,32 @@ def _validate_relative_path(raw_path: str, repo_root: Path) -> tuple[Path | None
         return None, "Error: Invalid null byte in file path."
 
     normalized = raw_path.strip().replace("\\", "/")
+    if normalized.startswith(("/", "~")) or re.match(r"^[A-Za-z]:", normalized):
+        return None, f"Error: Absolute or drive paths are not allowed ('{raw_path}'). Use a relative path."
+
     candidate = Path(normalized)
-    if candidate.is_absolute() or normalized.startswith("/"):
+    if candidate.is_absolute():
         return None, f"Error: Absolute paths are not allowed ('{raw_path}'). Use a relative path."
     if ".." in candidate.parts:
         return None, f"Error: Path traversal ('..') is blocked for '{raw_path}'."
+    if "*" in normalized or "?" in normalized:
+        return None, f"Error: Wildcard characters are not allowed in path '{raw_path}'."
 
     root = repo_root.resolve()
-    resolved = (root / candidate).resolve()
+    unvalidated = root / candidate
+    if unvalidated.is_symlink():
+        return None, f"Error: Direct symlink targets are blocked ('{raw_path}')."
+
+    resolved = unvalidated.resolve()
     if not resolved.is_relative_to(root):
         return None, f"Error: Path '{raw_path}' escapes the repository root."
 
     rel = resolved.relative_to(root)
-    if _has_sensitive_segment(rel):
-        return None, f"Error: Access to sensitive path '{raw_path}' is blocked."
+    for part in rel.parts:
+        if part == ".git" or _is_env_secret(part, allow_example=allow_env_example):
+            return None, f"Error: Access to sensitive path '{raw_path}' is blocked."
+        if block_internal_read_dirs and part in SENSITIVE_READ_SEGMENTS:
+            return None, f"Error: Access to internal path '{raw_path}' is blocked."
 
     return resolved, ""
 
@@ -54,23 +94,67 @@ def _is_directory_rule(allowed_entry: str, resolved_allowed: Path) -> bool:
     return "." not in resolved_allowed.name
 
 
+def _is_within_worker_write_ceiling(rel: Path) -> bool:
+    if not rel.parts:
+        return False
+    if any(part in FORBIDDEN_WRITE_SEGMENTS or _is_env_secret(part, allow_example=False) for part in rel.parts):
+        return False
+    rel_posix = rel.as_posix()
+    if rel.name in FORBIDDEN_WRITE_FILES or rel_posix in FORBIDDEN_WRITE_FILES:
+        return False
+    if rel_posix in WORKER_WRITE_ROOT_FILES:
+        return True
+    return len(rel.parts) >= 2 and rel.parts[0] in WORKER_WRITE_ROOT_DIRS
+
+
+def sanitize_allowed_paths(allowed_paths: list[str], repo_root: Path | None = None) -> list[str]:
+    """Filter out overly broad or unsafe allowed_paths entries from LLM planning output."""
+    root = (repo_root or REPO_ROOT).resolve()
+    cleaned: list[str] = []
+    for entry in allowed_paths:
+        resolved, _ = _validate_relative_path(entry, root, allow_env_example=False)
+        if resolved is None or resolved == root:
+            continue
+        rel = resolved.relative_to(root)
+        # Allow directory entries like 'backend/' or 'backend/app/auth/' and files inside worker ceiling
+        rel_parts = rel.parts
+        if not rel_parts or rel_parts[0] in FORBIDDEN_WRITE_SEGMENTS:
+            continue
+        if rel_parts[0] not in WORKER_WRITE_ROOT_DIRS and rel.as_posix() not in WORKER_WRITE_ROOT_FILES:
+            continue
+        cleaned.append(entry.strip().replace("\\", "/"))
+    return cleaned
+
+
 def is_path_allowed(
     file_path: str,
     allowed_paths: list[str],
     repo_root: Path | None = None,
 ) -> tuple[bool, str]:
-    """Check whether file_path is safe and permitted by active slice allowed_paths."""
+    """Check whether file_path is safe, within worker write roots, and permitted by active allowed_paths."""
     root = (repo_root or REPO_ROOT).resolve()
-    resolved_target, err = _validate_relative_path(file_path, root)
+    resolved_target, err = _validate_relative_path(
+        file_path,
+        root,
+        allow_env_example=False,
+    )
     if resolved_target is None:
         return False, err
+
+    rel_target = resolved_target.relative_to(root)
+    if not _is_within_worker_write_ceiling(rel_target):
+        return (
+            False,
+            f"Permission denied: '{file_path}' is outside allowed repository write roots "
+            "(backend/, frontend/, docs/, docker-compose.yml).",
+        )
 
     if not allowed_paths:
         return False, f"Permission denied: active slice has no allowed_paths for '{file_path}'."
 
     for entry in allowed_paths:
-        resolved_allowed, entry_err = _validate_relative_path(entry, root)
-        if resolved_allowed is None:
+        resolved_allowed, _ = _validate_relative_path(entry, root, allow_env_example=False)
+        if resolved_allowed is None or resolved_allowed == root:
             continue
         if resolved_target == resolved_allowed:
             return True, ""
@@ -87,15 +171,23 @@ def is_path_allowed(
 
 
 def read_repo_file(file_path: str, repo_root: Path | None = None) -> str:
-    """Read a UTF-8 file safely within repo_root."""
+    """Read a UTF-8 file safely within repo_root (blocking internal orchestrator/secret files)."""
     root = (repo_root or REPO_ROOT).resolve()
-    target, err = _validate_relative_path(file_path, root)
+    target, err = _validate_relative_path(
+        file_path,
+        root,
+        allow_env_example=True,
+        block_internal_read_dirs=True,
+    )
     if target is None:
         return err
     if not target.exists() or not target.is_file():
         return f"Error: File '{file_path}' does not exist."
     try:
-        return target.read_text(encoding="utf-8")
+        text = target.read_text(encoding="utf-8")
+        if len(text) > MAX_READ_CHARS:
+            return text[:MAX_READ_CHARS] + "\n... [truncated]"
+        return text
     except Exception as exc:
         return f"Error reading file '{file_path}': {exc}"
 
@@ -129,7 +221,12 @@ def list_repo_directory(dir_path: str = ".", repo_root: Path | None = None) -> s
     if normalized == ".":
         target = root
     else:
-        target, err = _validate_relative_path(normalized, root)
+        target, err = _validate_relative_path(
+            normalized,
+            root,
+            allow_env_example=True,
+            block_internal_read_dirs=True,
+        )
         if target is None:
             return err
 
@@ -139,9 +236,12 @@ def list_repo_directory(dir_path: str = ".", repo_root: Path | None = None) -> s
     entries: list[str] = []
     for item in sorted(target.rglob("*")):
         rel = item.relative_to(root)
-        if any(part in IGNORED_DIRS or part in SENSITIVE_NAMES for part in rel.parts):
-            continue
-        if any(part.startswith(".env.") and part != ".env.example" for part in rel.parts):
+        if any(
+            part in IGNORED_DIRS
+            or part in SENSITIVE_READ_SEGMENTS
+            or _is_env_secret(part, allow_example=True)
+            for part in rel.parts
+        ):
             continue
         prefix = "[DIR] " if item.is_dir() else "[FILE]"
         entries.append(f"{prefix} {rel.as_posix()}")
@@ -186,7 +286,7 @@ def load_slice_files(
     used_chars = 0
 
     for entry in allowed_paths:
-        resolved_entry, err = _validate_relative_path(entry, root)
+        resolved_entry, _ = _validate_relative_path(entry, root, allow_env_example=False)
         if resolved_entry is None or not resolved_entry.exists():
             continue
 
@@ -197,7 +297,12 @@ def load_slice_files(
         )
         for file_path in candidates:
             rel = file_path.relative_to(root)
-            if any(part in IGNORED_DIRS or part in SENSITIVE_NAMES for part in rel.parts):
+            if any(
+                part in IGNORED_DIRS
+                or part in FORBIDDEN_WRITE_SEGMENTS
+                or _is_env_secret(part, allow_example=False)
+                for part in rel.parts
+            ):
                 continue
             rel_str = rel.as_posix()
             if rel_str in collected:
@@ -277,7 +382,6 @@ def extract_openapi_excerpt(
                 break
 
     if not selected_paths and paths:
-        # Fall back to listing available path keys so the agent is not blind
         selected_paths = {k: {"summary": "path exists in full openAPI.yaml"} for k in list(paths)[:15]}
 
     components = spec.get("components") or {}

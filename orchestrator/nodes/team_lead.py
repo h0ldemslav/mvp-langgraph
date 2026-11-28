@@ -11,7 +11,7 @@ from langgraph.types import Command
 from config import Settings, get_settings, get_team_lead_llm, invoke_structured_with_usage
 from models import BacklogPlan, FeatureSlice, GeneratedBacklogPlan, QAReport
 from state import AgentState
-from tools import load_slice_files
+from tools import load_slice_files, sanitize_allowed_paths
 
 
 def load_backlog(backlog_path: Path) -> BacklogPlan | None:
@@ -150,7 +150,15 @@ def team_lead_plan(
         planner_llm, GeneratedBacklogPlan, prompt
     )
 
-    slices = [s.model_copy(update={"status": "pending"}) for s in generated.slices]
+    slices = [
+        s.model_copy(
+            update={
+                "status": "pending",
+                "allowed_paths": sanitize_allowed_paths(s.allowed_paths, repo_root=cfg.repo_root),
+            }
+        )
+        for s in generated.slices
+    ]
     sync_slices_to_backlog(cfg.backlog_path, slices)
     return {
         "backlog": slices,
@@ -236,11 +244,12 @@ def _get_current_slice(state: AgentState) -> FeatureSlice:
 
 
 def _collect_git_diff(repo_root: Path, allowed_paths: list[str]) -> str:
-    if not (repo_root / ".git").exists() or not allowed_paths:
+    safe_paths = sanitize_allowed_paths(allowed_paths, repo_root=repo_root)
+    if not (repo_root / ".git").exists() or not safe_paths:
         return ""
     try:
         result = subprocess.run(
-            ["git", "diff", "--", *allowed_paths],
+            ["git", "diff", "--", *safe_paths],
             cwd=str(repo_root),
             capture_output=True,
             text=True,
