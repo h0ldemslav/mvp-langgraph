@@ -1,195 +1,316 @@
-import shlex
-import subprocess
+from __future__ import annotations
+
 from pathlib import Path
-from langchain_core.tools import tool
+from typing import Any
 
-# Kořenový adresář repozitáře (o úroveň výš než orchestrator/)
-REPO_ROOT = Path(__file__).resolve().parent.parent
+import yaml
+from langchain_core.tools import BaseTool, tool
 
-# Povolené cíle pro zápis souborů
-ALLOWED_WRITE_PREFIXES = (
-    "backend/",
-    "frontend/",
-    "docs/",
-)
+from config import REPO_ROOT
 
-# Povolené příkazy pro QA agenta
-ALLOWED_QA_COMMAND_PREFIXES = (
-    "pytest",
-    "python -m pytest",
-    "ruff",
-    "npm run build",
-    "npm run lint",
-    "npm test",
-    "npx tsc",
-)
-
-# Developer může spustit pouze kompilaci Python souborů v backendu.
-ALLOWED_DEVELOPER_COMMAND_PREFIXES = (
-    "python -m compileall -q .",
-    "npm run build",
-)
+IGNORED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"})
+SENSITIVE_NAMES = frozenset({".git", ".env"})
 
 
-def _resolve_safe_path(relative_path: str) -> Path:
-    """Převede relativní cestu na absolutní a ověří, že neopouští REPO_ROOT."""
-    clean_rel = relative_path.lstrip("/\\")
-    target = (REPO_ROOT / clean_rel).resolve()
-    if not str(target).startswith(str(REPO_ROOT)):
-        raise ValueError(f"Přístup mimo kořen repozitáře je zakázán: {relative_path}")
-    return target
+def _has_sensitive_segment(rel_path: Path) -> bool:
+    for part in rel_path.parts:
+        if part in SENSITIVE_NAMES or part.startswith(".env.") and part != ".env.example":
+            return True
+    return False
 
 
-def _is_write_allowed(relative_path: str) -> bool:
-    """Kontroluje, zda agent smí zapisovat do dané cesty."""
-    normalized = relative_path.replace("\\", "/").lstrip("/")
-    if any(part in normalized.split("/") for part in (".git", ".env", "orchestrator")):
-        return False
-    return normalized.startswith(ALLOWED_WRITE_PREFIXES)
+def _validate_relative_path(raw_path: str, repo_root: Path) -> tuple[Path | None, str]:
+    """Validate that raw_path is relative, has no '..' traversal, and resolves inside repo_root."""
+    if not raw_path or not raw_path.strip():
+        return None, "Error: File path must not be empty."
+    if "\x00" in raw_path:
+        return None, "Error: Invalid null byte in file path."
+
+    normalized = raw_path.strip().replace("\\", "/")
+    candidate = Path(normalized)
+    if candidate.is_absolute() or normalized.startswith("/"):
+        return None, f"Error: Absolute paths are not allowed ('{raw_path}'). Use a relative path."
+    if ".." in candidate.parts:
+        return None, f"Error: Path traversal ('..') is blocked for '{raw_path}'."
+
+    root = repo_root.resolve()
+    resolved = (root / candidate).resolve()
+    if not resolved.is_relative_to(root):
+        return None, f"Error: Path '{raw_path}' escapes the repository root."
+
+    rel = resolved.relative_to(root)
+    if _has_sensitive_segment(rel):
+        return None, f"Error: Access to sensitive path '{raw_path}' is blocked."
+
+    return resolved, ""
 
 
-@tool
-def read_file(file_path: str) -> str:
-    """Přečte obsah souboru z repozitáře. Zadej relativní cestu od kořene (např. 'backend/main.py')."""
+def _is_directory_rule(allowed_entry: str, resolved_allowed: Path) -> bool:
+    cleaned = allowed_entry.strip().replace("\\", "/")
+    if cleaned.endswith("/"):
+        return True
+    if resolved_allowed.exists() and resolved_allowed.is_dir():
+        return True
+    return "." not in resolved_allowed.name
+
+
+def is_path_allowed(
+    file_path: str,
+    allowed_paths: list[str],
+    repo_root: Path | None = None,
+) -> tuple[bool, str]:
+    """Check whether file_path is safe and permitted by active slice allowed_paths."""
+    root = (repo_root or REPO_ROOT).resolve()
+    resolved_target, err = _validate_relative_path(file_path, root)
+    if resolved_target is None:
+        return False, err
+
+    if not allowed_paths:
+        return False, f"Permission denied: active slice has no allowed_paths for '{file_path}'."
+
+    for entry in allowed_paths:
+        resolved_allowed, entry_err = _validate_relative_path(entry, root)
+        if resolved_allowed is None:
+            continue
+        if resolved_target == resolved_allowed:
+            return True, ""
+        if _is_directory_rule(entry, resolved_allowed) and resolved_target.is_relative_to(
+            resolved_allowed
+        ):
+            return True, ""
+
+    return (
+        False,
+        f"Permission denied: writing to '{file_path}' is outside active slice allowed_paths "
+        f"({', '.join(allowed_paths)}).",
+    )
+
+
+def read_repo_file(file_path: str, repo_root: Path | None = None) -> str:
+    """Read a UTF-8 file safely within repo_root."""
+    root = (repo_root or REPO_ROOT).resolve()
+    target, err = _validate_relative_path(file_path, root)
+    if target is None:
+        return err
+    if not target.exists() or not target.is_file():
+        return f"Error: File '{file_path}' does not exist."
     try:
-        target = _resolve_safe_path(file_path)
-        if not target.exists() or not target.is_file():
-            return f"Chyba: Soubor '{file_path}' neexistuje."
         return target.read_text(encoding="utf-8")
-    except Exception as e:
-        return f"Chyba při čtení souboru '{file_path}': {e}"
+    except Exception as exc:
+        return f"Error reading file '{file_path}': {exc}"
 
 
-@tool
-def write_file(file_path: str, content: str) -> str:
-    """Zapíše textový obsah do souboru v repozitáři. Vytvoří i neexistující nadřazené složky."""
+def write_slice_file(
+    file_path: str,
+    content: str,
+    allowed_paths: list[str],
+    repo_root: Path | None = None,
+) -> str:
+    """Write a file only if file_path passes safety checks and matches active allowed_paths."""
+    root = (repo_root or REPO_ROOT).resolve()
+    allowed, err = is_path_allowed(file_path, allowed_paths, repo_root=root)
+    if not allowed:
+        return err
+
+    target = (root / file_path.strip().replace("\\", "/")).resolve()
     try:
-        if not _is_write_allowed(file_path):
-            return (
-                f"Chyba oprávnění: Zápis do '{file_path}' není povolen. "
-                f"Zapisovat lze pouze do: {', '.join(ALLOWED_WRITE_PREFIXES)}"
-            )
-        target = _resolve_safe_path(file_path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-        return f"OK: Soubor '{file_path}' byl úspěšně uložen ({len(content)} znaků)."
-    except Exception as e:
-        return f"Chyba při zápisu souboru '{file_path}': {e}"
+        rel = target.relative_to(root).as_posix()
+        return f"OK: Wrote '{rel}' ({len(content)} chars)."
+    except Exception as exc:
+        return f"Error writing file '{file_path}': {exc}"
 
 
-@tool
-def list_directory(dir_path: str = ".") -> str:
-    """Vypíše seznam souborů a podsložek v zadaném adresáři repozitáře."""
-    try:
-        target = _resolve_safe_path(dir_path)
-        if not target.exists() or not target.is_dir():
-            return f"Chyba: Adresář '{dir_path}' neexistuje."
+def list_repo_directory(dir_path: str = ".", repo_root: Path | None = None) -> str:
+    """List files and directories inside dir_path within repo_root."""
+    root = (repo_root or REPO_ROOT).resolve()
+    normalized = dir_path.strip() or "."
+    if normalized == ".":
+        target = root
+    else:
+        target, err = _validate_relative_path(normalized, root)
+        if target is None:
+            return err
 
-        entries = []
-        for item in sorted(target.rglob("*")):
-            rel = item.relative_to(REPO_ROOT).as_posix()
-            if any(ignored in rel.split("/") for ignored in (".git", ".venv", "node_modules", "__pycache__")):
+    if not target.exists() or not target.is_dir():
+        return f"Error: Directory '{dir_path}' does not exist."
+
+    entries: list[str] = []
+    for item in sorted(target.rglob("*")):
+        rel = item.relative_to(root)
+        if any(part in IGNORED_DIRS or part in SENSITIVE_NAMES for part in rel.parts):
+            continue
+        if any(part.startswith(".env.") and part != ".env.example" for part in rel.parts):
+            continue
+        prefix = "[DIR] " if item.is_dir() else "[FILE]"
+        entries.append(f"{prefix} {rel.as_posix()}")
+
+    return "\n".join(entries) if entries else "Directory is empty."
+
+
+def make_worker_tools(
+    allowed_paths: list[str],
+    repo_root: Path | None = None,
+) -> list[BaseTool]:
+    """Create read/list/write tools for fullstack_worker bound to the active slice's allowed_paths."""
+    root = (repo_root or REPO_ROOT).resolve()
+    scoped_allowed = list(allowed_paths)
+
+    @tool
+    def read_file(file_path: str) -> str:
+        """Read a file from the repository using a relative path (read-only access to shared files)."""
+        return read_repo_file(file_path, repo_root=root)
+
+    @tool
+    def list_directory(dir_path: str = ".") -> str:
+        """List files and directories under a relative path inside the repository."""
+        return list_repo_directory(dir_path, repo_root=root)
+
+    @tool
+    def write_file(file_path: str, content: str) -> str:
+        """Write UTF-8 content to a file strictly inside the active slice's allowed_paths."""
+        return write_slice_file(file_path, content, scoped_allowed, repo_root=root)
+
+    return [read_file, list_directory, write_file]
+
+
+def load_slice_files(
+    allowed_paths: list[str],
+    repo_root: Path | None = None,
+    max_chars: int = 24000,
+) -> dict[str, str]:
+    """Read existing files strictly inside allowed_paths up to a total character budget."""
+    root = (repo_root or REPO_ROOT).resolve()
+    collected: dict[str, str] = {}
+    used_chars = 0
+
+    for entry in allowed_paths:
+        resolved_entry, err = _validate_relative_path(entry, root)
+        if resolved_entry is None or not resolved_entry.exists():
+            continue
+
+        candidates = (
+            [resolved_entry]
+            if resolved_entry.is_file()
+            else sorted(p for p in resolved_entry.rglob("*") if p.is_file())
+        )
+        for file_path in candidates:
+            rel = file_path.relative_to(root)
+            if any(part in IGNORED_DIRS or part in SENSITIVE_NAMES for part in rel.parts):
                 continue
-            prefix = "[DIR] " if item.is_dir() else "[FILE]"
-            entries.append(f"{prefix} {rel}")
+            rel_str = rel.as_posix()
+            if rel_str in collected:
+                continue
+            try:
+                text = file_path.read_text(encoding="utf-8")
+            except Exception:
+                continue
+            if used_chars + len(text) > max_chars:
+                remaining = max(0, max_chars - used_chars)
+                if remaining > 200:
+                    collected[rel_str] = text[:remaining] + "\n... [truncated]"
+                    used_chars = max_chars
+                break
+            collected[rel_str] = text
+            used_chars += len(text)
 
-        return "\n".join(entries) if entries else "Adresář je prázdný."
-    except Exception as e:
-        return f"Chyba při výpisu adresáře '{dir_path}': {e}"
+    return collected
 
 
-def _run_terminal_command(
-    command: str,
-    working_dir: str,
-    allowed_command_prefixes: tuple[str, ...],
-    allowed_working_dirs: tuple[str, ...],
-    *,
-    exact_command: bool = False,
+def _collect_refs(node: Any, seen: set[str]) -> None:
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/components/"):
+            seen.add(ref)
+        for val in node.values():
+            _collect_refs(val, seen)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_refs(item, seen)
+
+
+def _normalize_endpoint_path(endpoint: str) -> str:
+    text = endpoint.strip()
+    if " " in text:
+        parts = text.split(None, 1)
+        if parts[0].upper() in {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"}:
+            text = parts[1].strip()
+    if text.startswith("/api/v1"):
+        text = text[len("/api/v1") :]
+    return text or "/"
+
+
+def extract_openapi_excerpt(
+    openapi_path: Path,
+    api_endpoints: list[str],
+    max_chars: int = 16000,
 ) -> str:
-    if working_dir not in allowed_working_dirs:
-        return (
-            f"Chyba: working_dir musí být jedna z hodnot "
-            f"{', '.join(repr(path) for path in allowed_working_dirs)}."
-        )
+    """Extract only relevant OpenAPI paths and transitively referenced component definitions."""
+    if not openapi_path.exists():
+        return "openAPI.yaml not found."
 
-    cmd_stripped = command.strip()
+    raw_text = openapi_path.read_text(encoding="utf-8")
     try:
-        command_args = shlex.split(cmd_stripped)
-    except ValueError as e:
-        return f"Chyba syntaxe příkazu '{cmd_stripped}': {e}"
+        spec = yaml.safe_load(raw_text)
+    except Exception:
+        return raw_text[:max_chars]
 
-    allowed_prefix_args = tuple(
-        tuple(shlex.split(prefix)) for prefix in allowed_command_prefixes
-    )
-    command_is_allowed = any(
-        tuple(command_args[: len(prefix_args)]) == prefix_args
-        and (not exact_command or len(command_args) == len(prefix_args))
-        for prefix_args in allowed_prefix_args
-    )
-    if not command_is_allowed:
-        return (
-            f"Chyba oprávnění: Příkaz '{cmd_stripped}' není na seznamu povolených příkazů "
-            f"({', '.join(allowed_command_prefixes)})."
-        )
+    if not isinstance(spec, dict):
+        return raw_text[:max_chars]
 
-    cwd = _resolve_safe_path(working_dir)
-    if not cwd.is_dir():
-        return (
-            f"Chyba: Pracovní adresář '{working_dir}' neexistuje "
-            "nebo není adresářem."
-        )
+    paths: dict[str, Any] = spec.get("paths") or {}
+    targets = [_normalize_endpoint_path(ep) for ep in api_endpoints]
 
-    try:
-        result = subprocess.run(
-            command_args,
-            shell=False,
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-        output = f"Exit code: {result.returncode}\n"
-        if result.stdout:
-            output += f"STDOUT:\n{result.stdout}\n"
-        if result.stderr:
-            output += f"STDERR:\n{result.stderr}\n"
-        # Oříznutí příliš dlouhých logů kvůli limitu kontextového okna
-        return output[:8000]
-    except subprocess.TimeoutExpired:
-        return f"Chyba: Příkaz '{cmd_stripped}' vypršel po 120 sekundách."
-    except Exception as e:
-        return f"Chyba při spouštění příkazu: {e}"
+    selected_paths: dict[str, Any] = {}
+    for path_key, path_item in paths.items():
+        if not targets:
+            selected_paths[path_key] = path_item
+            continue
+        for target in targets:
+            if (
+                path_key == target
+                or path_key.startswith(target.rstrip("/") + "/")
+                or target in path_key
+            ):
+                selected_paths[path_key] = path_item
+                break
 
+    if not selected_paths and paths:
+        # Fall back to listing available path keys so the agent is not blind
+        selected_paths = {k: {"summary": "path exists in full openAPI.yaml"} for k in list(paths)[:15]}
 
-@tool
-def run_terminal_command(command: str, working_dir: str) -> str:
-    """Spustí povolený QA příkaz ve složce 'backend' nebo 'frontend'."""
-    return _run_terminal_command(
-        command,
-        working_dir,
-        ALLOWED_QA_COMMAND_PREFIXES,
-        ("backend", "frontend"),
-    )
+    components = spec.get("components") or {}
+    selected_components: dict[str, dict[str, Any]] = {}
+    pending_refs: set[str] = set()
+    _collect_refs(selected_paths, pending_refs)
+    processed_refs: set[str] = set()
 
+    while pending_refs:
+        ref = pending_refs.pop()
+        if ref in processed_refs:
+            continue
+        processed_refs.add(ref)
+        parts = ref.removeprefix("#/components/").split("/", 1)
+        if len(parts) != 2:
+            continue
+        section, name = parts
+        section_data = components.get(section)
+        if isinstance(section_data, dict) and name in section_data:
+            selected_components.setdefault(section, {})[name] = section_data[name]
+            _collect_refs(section_data[name], pending_refs)
 
-@tool
-def run_developer_terminal_command(command: str, working_dir: str) -> str:
-    """Zkompiluje Python soubory v backendu příkazem 'python -m compileall -q .'."""
-    return _run_terminal_command(
-        command,
-        working_dir,
-        ALLOWED_DEVELOPER_COMMAND_PREFIXES,
-        ("backend", "frontend"),
-        exact_command=True,
-    )
+    excerpt_obj: dict[str, Any] = {
+        "openapi": spec.get("openapi", "3.1.0"),
+        "info": spec.get("info", {}),
+        "servers": spec.get("servers", []),
+        "security": spec.get("security", []),
+        "paths": selected_paths,
+    }
+    if selected_components:
+        excerpt_obj["components"] = selected_components
 
-
-# Sady nástrojů přiřazené jednotlivým rolím agentů
-ARCHITECT_TOOLS = [read_file, write_file, list_directory]
-DEVELOPER_TOOLS = [
-    read_file,
-    write_file,
-    list_directory,
-    run_developer_terminal_command,
-]
-QA_TOOLS = [read_file, list_directory, run_terminal_command]
+    rendered = yaml.safe_dump(excerpt_obj, sort_keys=False, allow_unicode=True)
+    if len(rendered) > max_chars:
+        return rendered[:max_chars] + "\n# ... [truncated]"
+    return rendered

@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from config import Settings, get_qa_llm, get_settings, invoke_structured_with_usage
+from models import FeatureSlice, QAReport
+from state import AgentState
+from tools import extract_openapi_excerpt, load_slice_files
+
+
+def _get_current_slice(state: AgentState) -> FeatureSlice:
+    slice_id = state.get("current_slice_id")
+    for s in state.get("backlog", []):
+        if s.slice_id == slice_id:
+            return s
+    raise ValueError(f"Active slice '{slice_id}' not found in backlog.")
+
+
+def qa_reviewer(
+    state: AgentState,
+    *,
+    settings: Settings | None = None,
+    llm: Any | None = None,
+) -> dict[str, Any]:
+    """Review slice implementation against acceptance criteria, OpenAPI, security, and tests."""
+    cfg = settings or get_settings()
+    current_slice = _get_current_slice(state)
+    cycle_num = state.get("qa_cycle", 0) + 1
+
+    openapi_excerpt = extract_openapi_excerpt(
+        cfg.specs_dir / "openAPI.yaml",
+        current_slice.api_endpoints,
+    )
+    handoff_context = state.get("qa_handoff_context")
+    if not handoff_context:
+        slice_files = load_slice_files(current_slice.allowed_paths, repo_root=cfg.repo_root)
+        handoff_context = (
+            f"Tests passed: {state.get('tests_passed', False)}\n"
+            f"Test output:\n{state.get('last_test_output') or '(none)'}\n\n"
+            f"Files:\n{json.dumps(slice_files, indent=2, ensure_ascii=False)}"
+        )
+
+    slice_json = json.dumps(current_slice.model_dump(mode="json"), indent=2, ensure_ascii=False)
+    prompt = (
+        "You are an independent QA & Application Security Reviewer.\n"
+        f"Review QA cycle #{cycle_num} for the feature slice below against:\n"
+        "1. Slice tasks and acceptance criteria\n"
+        "2. openAPI.yaml contract compliance (routes, status codes, schemas, error codes)\n"
+        "3. Security best practices (server-side RBAC, auth checks, input validation, no data leaks, no SQLi/XSS)\n"
+        "4. Automated test coverage and test pass status (if tests failed, `passed` MUST be False)\n\n"
+        f"# Active Feature Slice\n{slice_json}\n\n"
+        f"# Relevant OpenAPI Excerpt\n```yaml\n{openapi_excerpt}\n```\n\n"
+        f"# Team Lead Handoff Package\n{handoff_context}\n"
+    )
+
+    reviewer_llm = llm or get_qa_llm(cfg)
+    report, in_tok, out_tok, calls = invoke_structured_with_usage(
+        reviewer_llm, QAReport, prompt
+    )
+    report = report.model_copy(update={"cycle": cycle_num})
+
+    return {
+        "latest_qa_report": report,
+        "total_input_tokens": state.get("total_input_tokens", 0) + in_tok,
+        "total_output_tokens": state.get("total_output_tokens", 0) + out_tok,
+        "total_llm_calls": state.get("total_llm_calls", 0) + calls,
+    }
