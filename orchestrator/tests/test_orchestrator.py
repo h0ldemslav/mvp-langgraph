@@ -627,7 +627,7 @@ def test_cli_crash_recovery_resumes_from_pending_node(temp_workspace: Settings, 
     config = {"configurable": {"thread_id": "crash-recover"}, "max_concurrency": 1}
 
     # Initial run -> interrupt at plan_review
-    status, _ = run_step_or_resume(graph, config)
+    status, _ = run_step_or_resume(graph, config, runs_dir=temp_workspace.runs_dir)
     assert status == "continued"
 
     # Approve plan -> crashes inside fullstack_worker
@@ -636,16 +636,27 @@ def test_cli_crash_recovery_resumes_from_pending_node(temp_workspace: Settings, 
             graph,
             config,
             prompt_fn=lambda gate: {"action": "approve"},  # type: ignore[return-value]
+            runs_dir=temp_workspace.runs_dir,
         )
 
     crashed_snap = graph.get_state(config)
     assert crashed_snap.next == ("fullstack_worker",)
     assert not crashed_snap.interrupts
+    crashed_metrics = json.loads(
+        (temp_workspace.runs_dir / "crash-recover_metrics.json").read_text(encoding="utf-8")
+    )
+    pre_resume_active = crashed_metrics["active_seconds"]
+    assert pre_resume_active >= 0.0
 
     # Re-running run_step_or_resume sees snapshot.next and invokes(None, config) cleanly!
-    status, recovered_snap = run_step_or_resume(graph, config)
+    status, recovered_snap = run_step_or_resume(graph, config, runs_dir=temp_workspace.runs_dir)
     assert status == "continued"
     assert recovered_snap.interrupts[0].value["gate"] == "browser_review"
+    recovered_metrics = json.loads(
+        (temp_workspace.runs_dir / "crash-recover_metrics.json").read_text(encoding="utf-8")
+    )
+    assert recovered_metrics["active_seconds"] >= pre_resume_active
+    assert recovered_metrics["duration_minutes"] == round(recovered_metrics["active_seconds"] / 60, 2)
 
 
 def test_gemini_rate_limiter_and_retry_policy(monkeypatch):
@@ -710,15 +721,25 @@ def test_token_telemetry_and_initial_prompt_in_planner(temp_workspace: Settings,
         "telemetry-run",
         {"total_llm_calls": 1, "total_input_tokens": 300, "total_output_tokens": 100},
         advance_baseline=True,
+        add_active_seconds=30.0,
     )
-    metrics_file = save_run_metrics(temp_workspace.runs_dir, "telemetry-run", snap.values)
+    metrics_file = save_run_metrics(
+        temp_workspace.runs_dir,
+        "telemetry-run",
+        {**snap.values, "run_started_at": 1.0},  # huge simulated wall-clock age (overnight pause)
+        add_active_seconds=90.0,
+    )
     saved = json.loads(metrics_file.read_text(encoding="utf-8"))
     assert saved["total_llm_calls"] == 3
     assert saved["total_input_tokens"] == 650
     assert saved["total_output_tokens"] == 230
+    assert saved["active_seconds"] == 120.0
+    assert saved["duration_minutes"] == 2.0
+    assert saved["wall_clock_minutes"] > 1000.0
     assert saved["step_delta"]["llm_calls"] == 2
     assert saved["step_delta"]["input_tokens"] == 350
     assert saved["step_delta"]["output_tokens"] == 130
+    assert saved["step_delta"]["duration_minutes"] == 1.5
 
 
 def test_plan_review_feedback_and_priority_dispatch_order(temp_workspace: Settings, monkeypatch):

@@ -21,22 +21,30 @@ def _metrics_file_path(runs_dir: Path, thread_id: str) -> Path:
     return runs_dir / f"{safe_thread}_metrics.json"
 
 
-def _load_gate_baseline(runs_dir: Path, thread_id: str) -> dict[str, Any]:
+def _load_metrics_data(runs_dir: Path, thread_id: str) -> dict[str, Any]:
     path = _metrics_file_path(runs_dir, thread_id)
     if not path.exists():
-        return {
-            "total_llm_calls": 0,
-            "total_input_tokens": 0,
-            "total_output_tokens": 0,
-            "duration_minutes": 0.0,
-        }
+        return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        baseline = data.get("last_gate_baseline")
-        if isinstance(baseline, dict):
-            return baseline
+        return data if isinstance(data, dict) else {}
     except Exception:
-        pass
+        return {}
+
+
+def _load_active_seconds(runs_dir: Path | None, thread_id: str) -> float | None:
+    if runs_dir is None:
+        return None
+    data = _load_metrics_data(runs_dir, thread_id)
+    val = data.get("active_seconds")
+    return float(val) if isinstance(val, (int, float)) else 0.0
+
+
+def _load_gate_baseline(runs_dir: Path, thread_id: str) -> dict[str, Any]:
+    data = _load_metrics_data(runs_dir, thread_id)
+    baseline = data.get("last_gate_baseline")
+    if isinstance(baseline, dict):
+        return baseline
     return {
         "total_llm_calls": 0,
         "total_input_tokens": 0,
@@ -45,12 +53,24 @@ def _load_gate_baseline(runs_dir: Path, thread_id: str) -> dict[str, Any]:
     }
 
 
+def _resolve_elapsed_minutes(
+    state_values: dict[str, Any],
+    *,
+    active_seconds: float | None = None,
+) -> float:
+    if active_seconds is not None:
+        return round(max(0.0, active_seconds) / 60, 2)
+    started_at = state_values.get("run_started_at")
+    return round((time.time() - started_at) / 60, 2) if started_at else 0.0
+
+
 def _compute_step_delta(
     state_values: dict[str, Any],
     baseline: dict[str, Any],
+    *,
+    active_seconds: float | None = None,
 ) -> dict[str, Any]:
-    started_at = state_values.get("run_started_at")
-    elapsed_min = round((time.time() - started_at) / 60, 2) if started_at else 0.0
+    elapsed_min = _resolve_elapsed_minutes(state_values, active_seconds=active_seconds)
     return {
         "llm_calls": max(0, state_values.get("total_llm_calls", 0) - int(baseline.get("total_llm_calls", 0))),
         "input_tokens": max(0, state_values.get("total_input_tokens", 0) - int(baseline.get("total_input_tokens", 0))),
@@ -63,6 +83,7 @@ def format_slice_progress(
     state_values: dict[str, Any],
     *,
     baseline: dict[str, Any] | None = None,
+    active_seconds: float | None = None,
 ) -> str:
     """Format slice completion counts, human_intervention_score, and M22 token telemetry."""
     backlog: list[FeatureSlice] = state_values.get("backlog") or []
@@ -73,21 +94,20 @@ def format_slice_progress(
     calls = state_values.get("total_llm_calls", 0)
     in_tok = state_values.get("total_input_tokens", 0)
     out_tok = state_values.get("total_output_tokens", 0)
-    started_at = state_values.get("run_started_at")
-    elapsed_min = round((time.time() - started_at) / 60, 2) if started_at else 0.0
+    elapsed_min = _resolve_elapsed_minutes(state_values, active_seconds=active_seconds)
     active_info = f" | active={in_progress[0]}" if in_progress else ""
 
     summary = (
         f"Progress: {done}/{total} slices done{active_info} | "
         f"human_intervention_score={score}\n"
-        f"M22 Cumulative -> calls={calls}, tokens_in={in_tok}, tokens_out={out_tok}, elapsed_min={elapsed_min}"
+        f"M22 Cumulative -> calls={calls}, tokens_in={in_tok}, tokens_out={out_tok}, active_min={elapsed_min}"
     )
     if baseline is not None:
-        delta = _compute_step_delta(state_values, baseline)
+        delta = _compute_step_delta(state_values, baseline, active_seconds=active_seconds)
         summary += (
             f"\nM22 Step Delta -> calls={delta['llm_calls']}, "
             f"tokens_in={delta['input_tokens']}, tokens_out={delta['output_tokens']}, "
-            f"elapsed_min={delta['duration_minutes']}"
+            f"active_min={delta['duration_minutes']}"
         )
     return summary
 
@@ -98,29 +118,41 @@ def save_run_metrics(
     state_values: dict[str, Any],
     *,
     advance_baseline: bool = False,
+    add_active_seconds: float = 0.0,
 ) -> Path:
-    """Persist cumulative and per-step delta M22 telemetry under orchestrator/runs/."""
+    """Persist cumulative and per-step delta M22 active-time telemetry under orchestrator/runs/."""
     runs_dir.mkdir(parents=True, exist_ok=True)
     backlog: list[FeatureSlice] = state_values.get("backlog") or []
+    existing_data = _load_metrics_data(runs_dir, thread_id)
+    prev_active = existing_data.get("active_seconds")
+    base_active = float(prev_active) if isinstance(prev_active, (int, float)) else 0.0
+    total_active_seconds = round(base_active + max(0.0, add_active_seconds), 2)
+    active_minutes = round(total_active_seconds / 60, 2)
+
     started_at = state_values.get("run_started_at")
-    elapsed_seconds = round(time.time() - started_at, 2) if started_at else 0.0
-    elapsed_minutes = round(elapsed_seconds / 60, 2)
+    wall_clock_minutes = round((time.time() - started_at) / 60, 2) if started_at else 0.0
 
     current_totals = {
         "total_llm_calls": state_values.get("total_llm_calls", 0),
         "total_input_tokens": state_values.get("total_input_tokens", 0),
         "total_output_tokens": state_values.get("total_output_tokens", 0),
-        "duration_minutes": elapsed_minutes,
+        "duration_minutes": active_minutes,
     }
     previous_baseline = _load_gate_baseline(runs_dir, thread_id)
-    step_delta = _compute_step_delta(state_values, previous_baseline)
+    step_delta = _compute_step_delta(
+        state_values,
+        previous_baseline,
+        active_seconds=total_active_seconds,
+    )
     next_baseline = current_totals if advance_baseline else previous_baseline
 
     payload = {
         "thread_id": thread_id,
         "timestamp": datetime.now().isoformat(),
-        "duration_seconds": elapsed_seconds,
-        "duration_minutes": elapsed_minutes,
+        "active_seconds": total_active_seconds,
+        "duration_seconds": total_active_seconds,
+        "duration_minutes": active_minutes,
+        "wall_clock_minutes": wall_clock_minutes,
         "total_llm_calls": current_totals["total_llm_calls"],
         "total_input_tokens": current_totals["total_input_tokens"],
         "total_output_tokens": current_totals["total_output_tokens"],
@@ -201,6 +233,49 @@ def prompt_human_decision(gate: str) -> HumanDecision:
         return HumanDecision(action="approve")
 
 
+def _invoke_timed(
+    graph: Any,
+    payload: Any,
+    config: dict[str, Any],
+    *,
+    runs_dir: Path | None,
+    thread_id: str,
+    fallback_state: dict[str, Any] | None = None,
+) -> Any:
+    """Invoke graph while measuring only active execution time (excluding HITL/quota pauses)."""
+    t0 = time.monotonic()
+    try:
+        graph.invoke(payload, config)
+    except BaseException:
+        step_elapsed = max(0.0, time.monotonic() - t0)
+        if runs_dir:
+            try:
+                snap = graph.get_state(config)
+                values = snap.values if snap and snap.values else (fallback_state or {})
+            except Exception:
+                values = fallback_state or {}
+            save_run_metrics(
+                runs_dir,
+                thread_id,
+                values,
+                advance_baseline=False,
+                add_active_seconds=step_elapsed,
+            )
+        raise
+
+    step_elapsed = max(0.0, time.monotonic() - t0)
+    updated = graph.get_state(config)
+    if runs_dir:
+        save_run_metrics(
+            runs_dir,
+            thread_id,
+            updated.values,
+            advance_baseline=False,
+            add_active_seconds=step_elapsed,
+        )
+    return updated
+
+
 def run_step_or_resume(
     graph: Any,
     config: dict[str, Any],
@@ -222,7 +297,8 @@ def run_step_or_resume(
         interrupt_val = snapshot.interrupts[0].value
         gate = display_interrupt_payload(interrupt_val)
         baseline = _load_gate_baseline(runs_dir, thread_id) if runs_dir else None
-        print(format_slice_progress(snapshot.values, baseline=baseline))
+        active_sec = _load_active_seconds(runs_dir, thread_id)
+        print(format_slice_progress(snapshot.values, baseline=baseline, active_seconds=active_sec))
         if runs_dir:
             save_run_metrics(runs_dir, thread_id, snapshot.values, advance_baseline=False)
 
@@ -233,31 +309,46 @@ def run_step_or_resume(
         resume_payload = (
             decision.model_dump() if isinstance(decision, HumanDecision) else decision
         )
-        graph.invoke(Command(resume=resume_payload), config)
-        updated = graph.get_state(config)
+        updated = _invoke_timed(
+            graph,
+            Command(resume=resume_payload),
+            config,
+            runs_dir=runs_dir,
+            thread_id=thread_id,
+            fallback_state=snapshot.values,
+        )
         new_baseline = _load_gate_baseline(runs_dir, thread_id) if runs_dir else None
-        print(f"\n[HITL Gate Recorded] {format_slice_progress(updated.values, baseline=new_baseline)}")
-        if runs_dir:
-            save_run_metrics(runs_dir, thread_id, updated.values, advance_baseline=False)
+        new_active = _load_active_seconds(runs_dir, thread_id)
+        print(
+            f"\n[HITL Gate Recorded] "
+            f"{format_slice_progress(updated.values, baseline=new_baseline, active_seconds=new_active)}"
+        )
         return "continued", updated
 
     if snapshot.next:
         print(
             f"\nResuming interrupted run from pending node(s): {', '.join(snapshot.next)}"
         )
-        graph.invoke(None, config)
-        updated = graph.get_state(config)
-        if runs_dir:
-            save_run_metrics(runs_dir, thread_id, updated.values, advance_baseline=False)
+        updated = _invoke_timed(
+            graph,
+            None,
+            config,
+            runs_dir=runs_dir,
+            thread_id=thread_id,
+            fallback_state=snapshot.values,
+        )
         return "continued", updated
 
     has_prior_checkpoint = snapshot.created_at is not None or bool(snapshot.values)
     if not has_prior_checkpoint:
         print("\nStarting new orchestration run from initial state...")
-        graph.invoke(create_initial_state(), config)
-        updated = graph.get_state(config)
-        if runs_dir:
-            save_run_metrics(runs_dir, thread_id, updated.values, advance_baseline=False)
+        updated = _invoke_timed(
+            graph,
+            create_initial_state(),
+            config,
+            runs_dir=runs_dir,
+            thread_id=thread_id,
+        )
         return "continued", updated
 
     return "completed", snapshot
@@ -288,8 +379,9 @@ def run_cli(
         if status == "completed":
             metrics_path = save_run_metrics(cfg.runs_dir, thread_id, snapshot.values)
             baseline = _load_gate_baseline(cfg.runs_dir, thread_id)
+            active_sec = _load_active_seconds(cfg.runs_dir, thread_id)
             print("\n=== ALL FEATURE SLICES COMPLETED ===")
-            print(format_slice_progress(snapshot.values, baseline=baseline))
+            print(format_slice_progress(snapshot.values, baseline=baseline, active_seconds=active_sec))
             print(f"M22 metrics saved to: {metrics_path}")
             return 0
 
