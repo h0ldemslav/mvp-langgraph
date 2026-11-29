@@ -86,6 +86,13 @@ Optional:
 - `TEST_COMMAND` — Override the auto-detected test command run by `local_test_runner` (default auto-detects `backend/` `pytest` and `frontend/` `npm test --if-present`).
 - `LLM_TEMPERATURE` — Override model sampling temperature (default `0.2`).
 
+3. Set up the starter app environments (used automatically by `local_test_runner`):
+
+```bash
+python3 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements.txt
+(cd frontend && npm install)
+```
+
 ## Running, Pausing, and Resuming
 
 Start a new run (or resume an existing persistent thread in `orchestrator/checkpoints.db`):
@@ -102,7 +109,7 @@ orchestrator/.venv/bin/python orchestrator/run.py --thread-id mvp-project
     - `feedback` — returns feedback to `team_lead_dispatch`, which re-dispatches `fullstack_worker` through the worker → test → QA → report cycle.
     - `manual_override` — increments `human_intervention_score`, optionally records notes in `backlog.json`, marks the slice `done`, and advances.
 - Press `Ctrl+C` at any prompt or during execution to pause safely; progress is persisted in `orchestrator/checkpoints.db`.
-- Telemetry (cumulative totals and per-step `step_delta` since the last HITL gate: `llm_calls`, `input_tokens`, `output_tokens`, `duration_minutes`, plus `human_intervention_score`) is printed at every HITL gate and saved to `orchestrator/runs/<thread_id>_metrics.json`.
+- Telemetry (cumulative totals and per-step `step_delta` since the last HITL gate: `llm_calls`, `input_tokens`, `output_tokens`, active `duration_minutes` / `active_seconds` excluding HITL and overnight quota pauses, plus `wall_clock_minutes` and `human_intervention_score`) is printed at every HITL gate and saved to `orchestrator/runs/<thread_id>_metrics.json`.
 
 ### Resuming After Free-Tier Quota Limits or Crashes
 
@@ -124,3 +131,5 @@ Run the automated pytest suite (uses mocked LLMs and 0 real Gemini API calls):
 ```bash
 orchestrator/.venv/bin/python -m pytest orchestrator/tests -v
 ```
+
+App-level CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs automatically on `main` and `dev` pushes/PRs (`ruff check .` + `pytest --cov=app --cov-branch` in `backend/`, and `npm test` in `frontend/`).
