@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -14,10 +16,10 @@ from langgraph.types import Command
 
 from config import Settings, build_gemini_llm, is_retryable_llm_error
 from graph import build_graph, create_sqlite_saver
-from models import BacklogPlan, FeatureSlice, GeneratedBacklogPlan, QAReport, TaskItem
+from models import BacklogPlan, FeatureSlice, GeneratedBacklogPlan, HumanDecision, QAReport, TaskItem
 from nodes.fullstack import fullstack_worker
 from nodes.team_lead import load_backlog, save_backlog, team_lead_plan
-from run import run_step_or_resume, save_run_metrics
+from run import INTERVENTION_CSV_HEADER, _invoke_timed, run_step_or_resume, save_run_metrics
 from state import create_initial_state
 from tools import (
     extract_openapi_excerpt,
@@ -798,3 +800,123 @@ def test_plan_review_feedback_and_priority_dispatch_order(temp_workspace: Settin
     graph.invoke(Command(resume={"action": "approve"}), config)
     snap_browser = graph.get_state(config)
     assert snap_browser.interrupts[0].value["slice_id"] == "slice-high"
+
+
+def test_auto_intervention_log_csv_on_approve_reject_and_rate_limit(
+    temp_workspace: Settings, monkeypatch
+):
+    planner_llm = MockStructuredLLM(
+        lambda prompt, idx, schema: GeneratedBacklogPlan(slices=_sample_three_slices()[:3]),
+        input_tokens=300,
+        output_tokens=100,
+    )
+    # Keep only 1 slice in backlog after planning by trimming via a custom backlog save?
+    # Better: use all 3 slices from planner, test PLAN + slice-1 reject + slice-1 approve!
+    worker_llm = MockToolCallingChatModel(responder=lambda msgs, n: "Implemented")
+    qa_llm = MockStructuredLLM(
+        lambda prompt, idx, schema: QAReport(
+            cycle=1, passed=True, summary="OK", issues=[], security_findings=[], fix_instructions=[]
+        ),
+        input_tokens=150,
+        output_tokens=50,
+    )
+
+    (temp_workspace.repo_root / "backend/tests").mkdir(parents=True)
+    (temp_workspace.repo_root / "backend/tests/test_auth.py").write_text("def test_ok(): assert True\n")
+    monkeypatch.setattr(
+        "nodes.fullstack.subprocess.run",
+        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0, stdout="1 passed\n", stderr=""),
+    )
+
+    saver = create_sqlite_saver(temp_workspace.checkpoint_db_path)
+    graph = build_graph(
+        checkpointer=saver,
+        settings=temp_workspace,
+        team_lead_llm=planner_llm,
+        worker_llm=worker_llm,
+        qa_llm=qa_llm,
+    )
+    thread_id = "auto-csv-run"
+    config = {"configurable": {"thread_id": thread_id}, "max_concurrency": 1}
+
+    # 1. Start -> PLAN start + hits hitl_plan_review
+    status, _ = run_step_or_resume(graph, config, runs_dir=temp_workspace.runs_dir)
+    assert status == "continued"
+
+    # 2. Approve PLAN -> logs PLAN MILESTONE_APPROVED + slice-1 MILESTONE_START
+    status, _ = run_step_or_resume(
+        graph,
+        config,
+        prompt_fn=lambda gate: HumanDecision(action="approve"),
+        runs_dir=temp_workspace.runs_dir,
+    )
+    assert status == "continued"
+
+    # 3. Reject slice-1 -> logs slice-1 MILESTONE_REJECTED (m20=1, m21=1, delta calls=2)
+    status, _ = run_step_or_resume(
+        graph,
+        config,
+        prompt_fn=lambda gate: HumanDecision(action="feedback", notes="Fix validation"),
+        runs_dir=temp_workspace.runs_dir,
+    )
+    assert status == "continued"
+
+    # 4. Approve slice-1 after rework -> logs slice-1 MILESTONE_APPROVED (delta calls=2, non-overlapping)
+    status, _ = run_step_or_resume(
+        graph,
+        config,
+        prompt_fn=lambda gate: HumanDecision(action="approve"),
+        runs_dir=temp_workspace.runs_dir,
+    )
+    assert status == "continued"
+
+    csv_path = temp_workspace.runs_dir / f"{thread_id}_intervention_log.csv"
+    assert csv_path.exists()
+    with csv_path.open("r", encoding="utf-8", newline="") as fh:
+        rows = list(csv.reader(fh))
+
+    assert rows[0] == INTERVENTION_CSV_HEADER
+    dict_rows = [dict(zip(rows[0], r)) for r in rows[1:]]
+    assert [(r["milnik"], r["typ_udalosti"]) for r in dict_rows] == [
+        ("PLAN", "MILESTONE_START"),
+        ("PLAN", "MILESTONE_APPROVED"),
+        ("slice-1", "MILESTONE_START"),
+        ("slice-1", "MILESTONE_REJECTED"),
+        ("slice-1", "MILESTONE_APPROVED"),
+        ("slice-2", "MILESTONE_START"),
+    ]
+    assert dict_rows[1]["volani_llm"] == "1"
+    assert dict_rows[1]["tokeny_in"] == "300"
+    assert dict_rows[3]["pocita_se_m20"] == "1"
+    assert dict_rows[3]["pocita_se_m21"] == "1"
+    assert dict_rows[3]["volani_llm"] == "2"
+    assert dict_rows[3]["tokeny_in"] == "350"
+    assert dict_rows[4]["pocita_se_m20"] == "0"
+    assert dict_rows[4]["pocita_se_m21"] == "0"
+    assert dict_rows[4]["volani_llm"] == "2"
+    assert dict_rows[4]["tokeny_in"] == "350"
+
+    # 5. Simulate 429 RATE_LIMIT_PAUSE in _invoke_timed
+    class _RateLimitGraph:
+        def invoke(self, payload, cfg):
+            raise RuntimeError("429 RESOURCE_EXHAUSTED")
+
+        def get_state(self, cfg):
+            return SimpleNamespace(values={"current_slice_id": "slice-2"})
+
+    with pytest.raises(RuntimeError, match="429"):
+        _invoke_timed(
+            _RateLimitGraph(),
+            None,
+            config,
+            runs_dir=temp_workspace.runs_dir,
+            thread_id=thread_id,
+        )
+
+    with csv_path.open("r", encoding="utf-8", newline="") as fh:
+        rows_after = list(csv.DictReader(fh))
+    assert rows_after[-1]["milnik"] == "slice-2"
+    assert rows_after[-1]["typ_udalosti"] == "RATE_LIMIT_PAUSE"
+    assert rows_after[-1]["pocita_se_m20"] == "0"
+    assert rows_after[-1]["cas_behu_min"] == "0.0"
+    assert rows_after[-1]["volani_llm"] == "0"

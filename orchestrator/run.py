@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -10,15 +12,136 @@ from typing import Any, Callable
 
 from langgraph.types import Command
 
-from config import Settings, get_settings
+from config import Settings, get_settings, is_retryable_llm_error
 from graph import build_graph, create_sqlite_saver
 from models import FeatureSlice, HumanDecision
 from state import create_initial_state
 
+INTERVENTION_CSV_HEADER = [
+    "timestamp",
+    "varianta",
+    "milnik",
+    "typ_udalosti",
+    "pocita_se_m20",
+    "pocita_se_m21",
+    "popis_udalosti",
+    "pouzity_prompt_nebo_akce",
+    "cas_behu_min",
+    "volani_llm",
+    "tokeny_in",
+    "tokeny_out",
+    "git_commit_hash",
+]
+
+
+def _now_stamp() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def _safe_thread_id(thread_id: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in thread_id)
+
 
 def _metrics_file_path(runs_dir: Path, thread_id: str) -> Path:
-    safe_thread = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in thread_id)
-    return runs_dir / f"{safe_thread}_metrics.json"
+    return runs_dir / f"{_safe_thread_id(thread_id)}_metrics.json"
+
+
+def _intervention_log_path(runs_dir: Path, thread_id: str) -> Path:
+    return runs_dir / f"{_safe_thread_id(thread_id)}_intervention_log.csv"
+
+
+def _current_git_hash(repo_root: Path | None = None) -> str:
+    cwd = str(repo_root) if repo_root else str(Path(__file__).resolve().parent.parent)
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0:
+            return res.stdout.strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _has_uncommitted_changes(repo_root: Path | None = None) -> bool | None:
+    cwd = str(repo_root) if repo_root else str(Path(__file__).resolve().parent.parent)
+    try:
+        res = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0:
+            return bool(res.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
+def append_intervention_row(
+    runs_dir: Path,
+    thread_id: str,
+    *,
+    milnik: str,
+    typ_udalosti: str,
+    pocita_se_m20: int = 0,
+    pocita_se_m21: int = 0,
+    popis_udalosti: str = "",
+    pouzity_prompt_nebo_akce: str = "",
+    cas_behu_min: float = 0.0,
+    volani_llm: int = 0,
+    tokeny_in: int = 0,
+    tokeny_out: int = 0,
+    git_commit_hash: str = "",
+    timestamp: str | None = None,
+) -> Path:
+    """Append one methodology-compliant row to orchestrator/runs/<thread_id>_intervention_log.csv."""
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = _intervention_log_path(runs_dir, thread_id)
+    write_header = not csv_path.exists() or csv_path.stat().st_size == 0
+    ts = timestamp or _now_stamp()
+    with csv_path.open("a", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh)
+        if write_header:
+            writer.writerow(INTERVENTION_CSV_HEADER)
+        writer.writerow(
+            [
+                ts,
+                "B-LangGraph",
+                milnik,
+                typ_udalosti,
+                pocita_se_m20,
+                pocita_se_m21,
+                popis_udalosti,
+                pouzity_prompt_nebo_akce,
+                cas_behu_min,
+                volani_llm,
+                tokeny_in,
+                tokeny_out,
+                git_commit_hash,
+            ]
+        )
+    return csv_path
+
+
+def _has_milestone_start(runs_dir: Path, thread_id: str, milnik: str) -> bool:
+    csv_path = _intervention_log_path(runs_dir, thread_id)
+    if not csv_path.exists():
+        return False
+    try:
+        with csv_path.open("r", encoding="utf-8", newline="") as fh:
+            for row in csv.DictReader(fh):
+                if row.get("milnik") == milnik and row.get("typ_udalosti") == "MILESTONE_START":
+                    return True
+    except Exception:
+        return False
+    return False
 
 
 def _load_metrics_data(runs_dir: Path, thread_id: str) -> dict[str, Any]:
@@ -241,12 +364,15 @@ def _invoke_timed(
     runs_dir: Path | None,
     thread_id: str,
     fallback_state: dict[str, Any] | None = None,
+    start_stamp: str | None = None,
+    record_next_slice_start: bool = False,
 ) -> Any:
     """Invoke graph while measuring only active execution time (excluding HITL/quota pauses)."""
     t0 = time.monotonic()
+    started_ts = start_stamp or _now_stamp()
     try:
         graph.invoke(payload, config)
-    except BaseException:
+    except BaseException as exc:
         step_elapsed = max(0.0, time.monotonic() - t0)
         if runs_dir:
             try:
@@ -261,6 +387,28 @@ def _invoke_timed(
                 advance_baseline=False,
                 add_active_seconds=step_elapsed,
             )
+            if is_retryable_llm_error(exc):
+                milnik = str(values.get("current_slice_id") or "PLAN")
+                if record_next_slice_start and not _has_milestone_start(runs_dir, thread_id, milnik):
+                    append_intervention_row(
+                        runs_dir,
+                        thread_id,
+                        milnik=milnik,
+                        typ_udalosti="MILESTONE_START",
+                        popis_udalosti=f"Started {milnik}",
+                        timestamp=started_ts,
+                    )
+                pause_ts = _now_stamp()
+                append_intervention_row(
+                    runs_dir,
+                    thread_id,
+                    milnik=milnik,
+                    typ_udalosti="RATE_LIMIT_PAUSE",
+                    popis_udalosti=f"Paused after {round(step_elapsed / 60, 2)} active min ({type(exc).__name__})",
+                    cas_behu_min=0.0,
+                    timestamp=pause_ts,
+                )
+                print(f"[{pause_ts}] RATE_LIMIT_PAUSE logged for {milnik} -> {_intervention_log_path(runs_dir, thread_id)}")
         raise
 
     step_elapsed = max(0.0, time.monotonic() - t0)
@@ -273,7 +421,49 @@ def _invoke_timed(
             advance_baseline=False,
             add_active_seconds=step_elapsed,
         )
+        if record_next_slice_start:
+            next_milnik = updated.values.get("current_slice_id")
+            if next_milnik and not _has_milestone_start(runs_dir, thread_id, str(next_milnik)):
+                append_intervention_row(
+                    runs_dir,
+                    thread_id,
+                    milnik=str(next_milnik),
+                    typ_udalosti="MILESTONE_START",
+                    popis_udalosti=f"Started {next_milnik}",
+                    timestamp=started_ts,
+                )
     return updated
+
+
+def _gate_milnik(gate: str, state_values: dict[str, Any]) -> str:
+    if gate == "plan_review":
+        return "PLAN"
+    return str(state_values.get("current_slice_id") or "SLICE")
+
+
+def _decision_to_log_fields(
+    decision: HumanDecision,
+    milnik: str,
+) -> tuple[str, int, int, str, str]:
+    action = decision.action
+    notes = (decision.notes or "").strip()
+    if action == "feedback":
+        return (
+            "MILESTONE_REJECTED",
+            1,
+            1,
+            f"Rejected {milnik} for fixes",
+            f"feedback: {notes}" if notes else "feedback",
+        )
+    if action == "manual_override":
+        return (
+            "MANUAL_FIX",
+            1,
+            0,
+            f"Manual override on {milnik}",
+            f"manual_override: {notes}" if notes else "manual_override",
+        )
+    return ("MILESTONE_APPROVED", 0, 0, f"Approved {milnik}", "approve")
 
 
 def run_step_or_resume(
@@ -296,19 +486,69 @@ def run_step_or_resume(
     if snapshot.interrupts:
         interrupt_val = snapshot.interrupts[0].value
         gate = display_interrupt_payload(interrupt_val)
-        baseline = _load_gate_baseline(runs_dir, thread_id) if runs_dir else None
+        milnik = _gate_milnik(gate, snapshot.values)
+        gate_ts = _now_stamp()
+        baseline = _load_gate_baseline(runs_dir, thread_id) if runs_dir else {
+            "total_llm_calls": 0,
+            "total_input_tokens": 0,
+            "total_output_tokens": 0,
+            "duration_minutes": 0.0,
+        }
         active_sec = _load_active_seconds(runs_dir, thread_id)
+        print(f"\n[{gate_ts}] PAUSED AT GATE -> {gate} ({milnik})")
         print(format_slice_progress(snapshot.values, baseline=baseline, active_seconds=active_sec))
+        dirty = _has_uncommitted_changes()
+        dirty_note = (
+            " (uncommitted changes detected in git)"
+            if dirty is True
+            else (" (working tree is clean)" if dirty is False else "")
+        )
+        print(
+            f"\n[REMINDER: GIT COMMIT]{dirty_note}\n"
+            f"  Verify output, then run your manual commit BEFORE entering your decision below\n"
+            f"  so the new commit hash is auto-recorded in intervention_log.csv:\n"
+            f'    git add -A && git commit -m "[<AGENT|HUMAN-FIX>][{milnik}] <short summary>"'
+        )
         if runs_dir:
             save_run_metrics(runs_dir, thread_id, snapshot.values, advance_baseline=False)
 
         decision = prompt_fn(gate)
+        if not isinstance(decision, HumanDecision):
+            decision = HumanDecision.model_validate(decision)
+
         if runs_dir:
+            delta = _compute_step_delta(snapshot.values, baseline, active_seconds=active_sec)
+            typ_udalosti, m20, m21, popis, akce = _decision_to_log_fields(decision, milnik)
+            decision_ts = _now_stamp()
+            commit_hash = _current_git_hash()
+            csv_path = append_intervention_row(
+                runs_dir,
+                thread_id,
+                milnik=milnik,
+                typ_udalosti=typ_udalosti,
+                pocita_se_m20=m20,
+                pocita_se_m21=m21,
+                popis_udalosti=popis,
+                pouzity_prompt_nebo_akce=akce,
+                cas_behu_min=delta["duration_minutes"],
+                volani_llm=delta["llm_calls"],
+                tokeny_in=delta["input_tokens"],
+                tokeny_out=delta["output_tokens"],
+                git_commit_hash=commit_hash,
+                timestamp=decision_ts,
+            )
+            print(
+                f"[{decision_ts}] LOGGED {typ_udalosti} | milnik={milnik} | "
+                f"cas_behu_min={delta['duration_minutes']} | calls={delta['llm_calls']} | "
+                f"in={delta['input_tokens']} | out={delta['output_tokens']} | "
+                f"commit={commit_hash or 'none'} -> {csv_path}"
+            )
             save_run_metrics(runs_dir, thread_id, snapshot.values, advance_baseline=True)
 
-        resume_payload = (
-            decision.model_dump() if isinstance(decision, HumanDecision) else decision
-        )
+        resume_payload = decision.model_dump()
+        resume_ts = _now_stamp()
+        is_advancing = decision.action in ("approve", "manual_override")
+        print(f"[{resume_ts}] RESUMING -> {'next slice' if is_advancing else f'rework on {milnik}'}")
         updated = _invoke_timed(
             graph,
             Command(resume=resume_payload),
@@ -316,18 +556,22 @@ def run_step_or_resume(
             runs_dir=runs_dir,
             thread_id=thread_id,
             fallback_state=snapshot.values,
+            start_stamp=resume_ts,
+            record_next_slice_start=is_advancing,
         )
         new_baseline = _load_gate_baseline(runs_dir, thread_id) if runs_dir else None
         new_active = _load_active_seconds(runs_dir, thread_id)
         print(
-            f"\n[HITL Gate Recorded] "
+            f"\n[{_now_stamp()}] [HITL Gate Recorded] "
             f"{format_slice_progress(updated.values, baseline=new_baseline, active_seconds=new_active)}"
         )
         return "continued", updated
 
     if snapshot.next:
+        resume_ts = _now_stamp()
+        milnik = str(snapshot.values.get("current_slice_id") or "PLAN")
         print(
-            f"\nResuming interrupted run from pending node(s): {', '.join(snapshot.next)}"
+            f"\n[{resume_ts}] RESUMING FROM CRASH/PAUSE -> {', '.join(snapshot.next)} ({milnik})"
         )
         updated = _invoke_timed(
             graph,
@@ -336,18 +580,32 @@ def run_step_or_resume(
             runs_dir=runs_dir,
             thread_id=thread_id,
             fallback_state=snapshot.values,
+            start_stamp=resume_ts,
+            record_next_slice_start=False,
         )
         return "continued", updated
 
     has_prior_checkpoint = snapshot.created_at is not None or bool(snapshot.values)
     if not has_prior_checkpoint:
-        print("\nStarting new orchestration run from initial state...")
+        start_ts = _now_stamp()
+        print(f"\n[{start_ts}] MILESTONE_START -> PLAN")
+        if runs_dir:
+            append_intervention_row(
+                runs_dir,
+                thread_id,
+                milnik="PLAN",
+                typ_udalosti="MILESTONE_START",
+                popis_udalosti="Started PLAN",
+                timestamp=start_ts,
+            )
         updated = _invoke_timed(
             graph,
             create_initial_state(),
             config,
             runs_dir=runs_dir,
             thread_id=thread_id,
+            start_stamp=start_ts,
+            record_next_slice_start=False,
         )
         return "continued", updated
 
@@ -383,6 +641,7 @@ def run_cli(
             print("\n=== ALL FEATURE SLICES COMPLETED ===")
             print(format_slice_progress(snapshot.values, baseline=baseline, active_seconds=active_sec))
             print(f"M22 metrics saved to: {metrics_path}")
+            print(f"Intervention log saved to: {_intervention_log_path(cfg.runs_dir, thread_id)}")
             return 0
 
 
