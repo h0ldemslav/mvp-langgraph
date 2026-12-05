@@ -1,0 +1,423 @@
+{
+  "slices": [
+    {
+      "slice_id": "slice-1-foundation-auth-events",
+      "name": "Základ systému, simulace skautIS přihlášení, správa akcí a testovací podpora",
+      "priority": 1,
+      "status": "pending",
+      "tasks": [
+        {
+          "id": "T1.1",
+          "title": "Backend architektura, databáze a testovací endpointy",
+          "description": "Zprovoznění FastAPI aplikace na http://localhost:8080/api/v1, SQLAlchemy/Alembic migrací na PostgreSQL, globálního handleru ProblemDetails a endpointů /health, /test/reset, /test/login-as a /test/bulk-users při APP_ENV=test s fixním UUID výchozí akce 11111111-1111-4111-8111-111111111111.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "GET /health vrací status 'ok' a HTTP 200 bez nutnosti autentizace.",
+            "POST /test/reset nahraje výchozí seed data (včetně akce 11111111-1111-4111-8111-111111111111) a vrátí HTTP 200 v testovacím prostředí, jinak HTTP 404.",
+            "POST /test/login-as vydá platný JWT Bearer token pro zadaný testovací e-mail.",
+            "Chyby vrací formát RFC 7807 application/problem+json s polem code odpovídajícím ErrorCode výčtu."
+          ]
+        },
+        {
+          "id": "T1.2",
+          "title": "Simulace skautIS přihlášení a správa session (US-F1.1, US-F1.2)",
+          "description": "Implementace endpointů pro simulaci skautIS přihlášení, vytvoření uživatelského účtu při prvním přihlášení, odhlášení tokenu a ověření identity přes /auth/me.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "GET /auth/skautis-mock/persons vrací seznam předpřipravených fiktivních osob ze seedu.",
+            "POST /auth/skautis-mock/login s existujícím personId vytvoří uživatelský profil (pokud neexistuje) a vrátí token a předvyplněná základní a kontaktní data.",
+            "GET /auth/me s neplatným nebo chybějícím tokenem vrátí HTTP 401 UNAUTHENTICATED.",
+            "POST /auth/logout zneplatní aktuální session a vrátí HTTP 204."
+          ]
+        },
+        {
+          "id": "T1.3",
+          "title": "Založení a správa akcí administrátorem (US-F8.1, US-F2.3)",
+          "description": "Implementace endpointů pro výpis, založení a aktualizaci akcí včetně časových oken registrací a výběru programů.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "GET /events vrací stránkovaný seznam akcí.",
+            "POST /events umožňuje administrátorovi založit akci se zadaným registračním oknem a hlavním pořadatelem a vrátí HTTP 201.",
+            "Ne-administrátor obdrží při pokusu o POST /events HTTP 403 FORBIDDEN.",
+            "PATCH /events/{eventId} umožňuje upravit časová okna a kapacity."
+          ]
+        },
+        {
+          "id": "T1.4",
+          "title": "Frontend přihlášení, rozcestník akcí a správa přihlášeného stavu",
+          "description": "Vytvoření React stránek pro výběr osoby ze simulace skautISu, uchování tokenu, odhlášení a zobrazení seznamu akcí v češtině dle WCAG A/AA.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Přihlašovací stránka nabízí výhradně volbu 'Přihlásit přes skautIS (simulace)' bez klasických polí pro heslo.",
+            "Po úspěšném výběru osoby je uživatel přesměrován na přehled akcí a v záhlaví vidí své jméno.",
+            "Tlačítko odhlásit smaže session a přesměruje uživatele na veřejnou stránku.",
+            "Nepřihlášený uživatel je z chráněných tras přesměrován na přihlášení."
+          ]
+        },
+        {
+          "id": "T1.5",
+          "title": "Automatizované integrační a E2E testy autentizace a akcí",
+          "description": "Pytest integrační testy pro ověření skautIS mock flow, JWT autorizace a správy akcí včetně kontroly RBAC pravidel administrátora.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Pytest testuje úspěšné i neúspěšné scénáře mock přihlášení a logoutu.",
+            "Testy ověřují ochranu endpointů před neautorizovaným přístupem (401 i 403).",
+            "Kód dosahuje minimálně 70 % řádkového a 60 % větvového pokrytí pro auth a events moduly."
+          ]
+        }
+      ],
+      "allowed_paths": [
+        "backend/app/core/",
+        "backend/app/auth/",
+        "backend/app/events/",
+        "backend/app/testing/",
+        "backend/tests/test_auth.py",
+        "backend/tests/test_events.py",
+        "backend/tests/test_testing_endpoints.py",
+        "frontend/src/features/auth/",
+        "frontend/src/features/events/",
+        "frontend/src/components/",
+        "frontend/src/api/auth.ts",
+        "frontend/src/api/events.ts",
+        "frontend/src/tests/auth/"
+      ],
+      "api_endpoints": [
+        "/auth/logout",
+        "/auth/me",
+        "/auth/skautis-mock/persons",
+        "/auth/skautis-mock/login",
+        "/events",
+        "/events/{eventId}",
+        "/health",
+        "/test/reset",
+        "/test/login-as",
+        "/test/bulk-users"
+      ],
+      "human_notes": "Tento slice pokrývá základy pro běh celého systému: Docker setup, DB připojení, seed a kompletní mock autentizaci, bez kterých nelze provádět registrace."
+    },
+    {
+      "slice_id": "slice-2-individual-registrations-and-codes",
+      "name": "Registrace jednotlivce na akci, generování kódu a editace údajů",
+      "priority": 2,
+      "status": "pending",
+      "tasks": [
+        {
+          "id": "T2.1",
+          "title": "Generátor unikátních identifikačních kódů registrace (US-F3.1)",
+          "description": "Implementace algoritmu pro generování náhodného 8místného kódu registrace splňujícího regex ^[A-HJKMNP-Z2-9]{8}$ s vyloučením snadno zaměnitelných znaků (0/O, 1/I/L).",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Každý kód má délku 8 znaků a obsahuje pouze povolenou sadu znaků bez 0, O, 1, I, L.",
+            "Dva po sobě jdoucí kódy nenesou sekvenční závislost.",
+            "Kód je v databázi unikátní napříč celým systémem."
+          ]
+        },
+        {
+          "id": "T2.2",
+          "title": "Backend registrace jednotlivce a validace pravidel (US-F2.1, US-F2.2, US-F2.3, US-F2.5)",
+          "description": "Implementace POST /events/{eventId}/registrations a GET/PATCH /events/{eventId}/registrations/me s kontrolou duplicit, kapacit akce a 4 kategorií údajů.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Při pokusu o registraci mimo časové okno vrací API HTTP 409 REGISTRATION_CLOSED.",
+            "Při překročení kapacity akce vrací API HTTP 409 EVENT_FULL.",
+            "Již registrovaný uživatel dostane při opětovném pokusu HTTP 409 ALREADY_REGISTERED s odkazem existingRegistrationId.",
+            "Validace vyžaduje platný e-mail, telefon a datum narození v minulosti.",
+            "PATCH /events/{eventId}/registrations/me umožní úpravu údajů v otevřeném okně registrací a zapíše změnu do auditního logu."
+          ]
+        },
+        {
+          "id": "T2.3",
+          "title": "Frontend registrační formulář a zobrazení profilu (US-F2.1, US-F2.4, US-F3.2)",
+          "description": "Vytvoření responzivního 4krokového nebo sekčního formuláře v češtině (základní, kontaktní, zdravotní, stravovací) s předvyplněním ze skautISu a detailu registrace s kódem.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Povinná pole jsou viditelně označena a chybová hlášení se zobrazují přímo u polí dle WCAG.",
+            "Údaje ze skautIS mocku jsou předvyplněny v základních a kontaktních údajích.",
+            "Po odeslání uživatel vidí potvrzení s vygenerovaným 8místným kódem.",
+            "V detailu registrace /me je umožněna editace polí, pokud je registrační okno otevřené."
+          ]
+        },
+        {
+          "id": "T2.4",
+          "title": "Automatizované testy souběhu registrací a validačních pravidel",
+          "description": "Pytest integrační testy ověřující zabránění duplicitním registracím při paralelním odeslání a dodržení limitu kapacity akce.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Paralelní POST požadavky na registraci stejného uživatele vytvoří maximálně jeden záznam.",
+            "Testy ověřují přesné pořadí chybových kódů definovaných v openAPI kontraktu."
+          ]
+        }
+      ],
+      "allowed_paths": [
+        "backend/app/registrations/",
+        "backend/app/common/code_generator.py",
+        "backend/tests/test_registrations.py",
+        "frontend/src/features/registration/",
+        "frontend/src/api/registrations.ts",
+        "frontend/src/tests/registration/"
+      ],
+      "api_endpoints": [
+        "/events/{eventId}/registrations",
+        "/events/{eventId}/registrations/me"
+      ],
+      "human_notes": "Vertikála zajišťuje přihlášení účastníka na akci, ochranu před duplicitami, validaci všech 4 kategorií údajů a generování unikátního identifikačního kódu."
+    },
+    {
+      "slice_id": "slice-3-groups-and-minors-protection",
+      "name": "Skupiny, správa členů a pravidla ochrany nezletilých",
+      "priority": 3,
+      "status": "pending",
+      "tasks": [
+        {
+          "id": "T3.1",
+          "title": "Logika výpočtu plnoletosti a pravidlo pro nezletilé (US-F5.1, US-F5.2)",
+          "description": "Implementace doménového pravidla: plnoletost se počítá k datu začátku akce; nezletilý musí být ve skupině s plnoletým vedoucím, jinak přechází do stavu awaiting_group.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Věk je počítán přesně z data narození vůči startDate dané akce.",
+            "Nezletilý registrující se bez groupCode obdrží HTTP 201 se status=awaiting_group a blockingReasons=['MINOR_REQUIRES_GROUP'].",
+            "Nezletilý se nemůže registrovat jako group_leader (HTTP 409 LEADER_MUST_BE_ADULT).",
+            "Změna data narození vedoucího pod 18 let se zamítne, pokud má ve skupině členy (HTTP 409 LEADER_HAS_MEMBERS)."
+          ]
+        },
+        {
+          "id": "T3.2",
+          "title": "Backend správa skupin a připojování členů (US-F4.1, US-F4.2, US-F4.3, US-F4.4)",
+          "description": "Implementace endpointů pro vytvoření skupiny vedoucím (kód ^[A-HJKMNP-Z2-9]{6}$), připojení kódem přes /groups/join a odebrání člena vedoucím.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "POST /events/{eventId}/groups umožní založení skupiny pouze plnoletému uživateli v roli group_leader.",
+            "POST /events/{eventId}/groups/join připojí uživatele; neplatný kód vrací HTTP 409 GROUP_CODE_INVALID.",
+            "Překročení maxGroupSize vrací HTTP 409 GROUP_FULL.",
+            "DELETE /events/{eventId}/groups/{groupId}/members/{registrationId} odebere člena; nezletilý člen přechází do awaiting_group.",
+            "Každé připojení a odebrání člena se zapíše do auditního logu."
+          ]
+        },
+        {
+          "id": "T3.3",
+          "title": "Frontend správa oddílu a připojení do skupiny kódem",
+          "description": "Uživatelské rozhraní pro vedoucího (seznam členů s věkem, generovaný kód skupiny, odebrání člena) a formulář pro zadání kódu skupiny pro účastníky.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Nezletilému účastníkovi bez skupiny se zobrazuje zřetelné upozornění 'Čeká na skupinu' s možností zadat kód.",
+            "Vedoucí skupiny vidí unikátní kód pro sdílení a tabulku členů své skupiny s věkem k začátku akce.",
+            "Vedoucí může člena ze skupiny odebrat s potvrzovacím dialogem."
+          ]
+        },
+        {
+          "id": "T3.4",
+          "title": "Automatizované testy životního cyklu nezletilého a správy skupin",
+          "description": "Unit a integrační testy pro ověření stavových přechodů registrace nezletilých (awaiting_group -> completed -> awaiting_group).",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Test ověřuje přechod do completed po úspěšném /groups/join s platným kódem.",
+            "Test ověřuje návrat do awaiting_group po odebrání nezletilého ze skupiny.",
+            "Test ověřuje odmítnutí registrace nezletilého vedoucího."
+          ]
+        }
+      ],
+      "allowed_paths": [
+        "backend/app/groups/",
+        "backend/app/rules/minors.py",
+        "backend/tests/test_groups.py",
+        "backend/tests/test_minors.py",
+        "frontend/src/features/groups/",
+        "frontend/src/api/groups.ts",
+        "frontend/src/tests/groups/"
+      ],
+      "api_endpoints": [
+        "/events/{eventId}/groups",
+        "/events/{eventId}/groups/join",
+        "/events/{eventId}/groups/{groupId}",
+        "/events/{eventId}/groups/{groupId}/members/{registrationId}"
+      ],
+      "human_notes": "Slice pokrývá kritická pravidla skautské bezpečnosti (US-F4 a US-F5): ochrana nezletilých účastníků, validace dospělosti vedoucího a kapacita oddílů."
+    },
+    {
+      "slice_id": "slice-4-programs-concurrency-and-schedule",
+      "name": "Programy akce, harmonogram účastníka a zátěžové transakční přihlašování",
+      "priority": 4,
+      "status": "pending",
+      "tasks": [
+        {
+          "id": "T4.1",
+          "title": "Správa programů a veřejný katalog (US-F7.1, US-F7.2, US-F7.6)",
+          "description": "Implementace CRUD endpointů pro programy akce, veřejného výpisu bez přihlášení a přehledu obsazenosti bez zobrazení osobních údajů.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "GET /events/{eventId}/programs je dostupný i bez autentizace a vrací programy řazené podle startsAt.",
+            "POST /events/{eventId}/programs smí volat pouze program_team, organizer nebo admin; ověřuje endsAt > startsAt a kapacitu > 0.",
+            "PATCH /events/{eventId}/programs/{programId} nepovolí snížení kapacity pod aktuální počet přihlášených (HTTP 409 CAPACITY_BELOW_SIGNUPS).",
+            "GET /events/{eventId}/programs/occupancy vrací agregovaná čísla zaplněnosti bez osobních údajů účastníků."
+          ]
+        },
+        {
+          "id": "T4.2",
+          "title": "Atomické přihlašování a odhlašování na programy (US-F7.3, US-F7.4)",
+          "description": "Implementace transakčního zamykání v PostgreSQL (SELECT FOR UPDATE) na POST a DELETE /programs/{programId}/signups/me s přísnou kontrolou kolizí a oken.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Přihlášení odmítne uživatele ve stavu awaiting_group (HTTP 409 REGISTRATION_NOT_COMPLETED).",
+            "Přihlášení mimo okno výběru programů vrací HTTP 409 PROGRAM_SELECTION_CLOSED.",
+            "Detekce časového překryvu programů vrátí HTTP 409 PROGRAM_TIME_CONFLICT s ID kolidujícího programu.",
+            "Při plné kapacitě vrátí API HTTP 409 PROGRAM_FULL, nikdy nedojde k překročení kapacity.",
+            "Zátěžový test 300 souběžných požadavků na kapacitu 20 zapíše přesně 20 účastníků a ostatním vrátí PROGRAM_FULL bez 500 chyb."
+          ]
+        },
+        {
+          "id": "T4.3",
+          "title": "Můj harmonogram a jmenný seznam pro pořadatele (US-F7.5, US-F7.6)",
+          "description": "Implementace endpointu GET /registrations/me/schedule pro účastníka a GET /programs/{programId}/signups pro pořadatele.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "GET /events/{eventId}/registrations/me/schedule vrací přihlášené programy uživatele seřazené podle startsAt.",
+            "GET /events/{eventId}/programs/{programId}/signups vrací seznam účastníků (jméno, příjmení, kód) pouze pro organizer a admin, pro ostatní vrací HTTP 403."
+          ]
+        },
+        {
+          "id": "T4.4",
+          "title": "Frontend katalog programů, přihlašování a harmonogram",
+          "description": "Klientské rozhraní v češtině pro procházení programů, okamžité přihlášení/odhlášení jedním klikem s ošetřením chybových stavů a zobrazení osobního harmonogramu.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Katalog programů zobrazuje obsazenost, čas a místo konání s možností filtrování.",
+            "Tlačítko 'Přihlásit' se při plném programu zablokuje a zobrazí 'Program je obsazen'.",
+            "Při časové kolizi vyskočí srozumitelná hláška v češtině.",
+            "Stránka 'Můj harmonogram' přehledně zobrazuje zapsané bloky."
+          ]
+        },
+        {
+          "id": "T4.5",
+          "title": "Automatizované zátěžové a integrační testy souběhu na programy",
+          "description": "Integrační testy v pytest simulující souběžné přihlašování a testující integritu dat v souladu s NFR-2.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Integrační test ověřuje transakční integritu při paralelním volání signups endpointu.",
+            "Test ověřuje uvolnění místa po odhlášení z programu."
+          ]
+        }
+      ],
+      "allowed_paths": [
+        "backend/app/programs/",
+        "backend/app/concurrency/",
+        "backend/tests/test_programs.py",
+        "backend/tests/test_concurrent_signups.py",
+        "frontend/src/features/programs/",
+        "frontend/src/api/programs.ts",
+        "frontend/src/tests/programs/"
+      ],
+      "api_endpoints": [
+        "/events/{eventId}/programs",
+        "/events/{eventId}/programs/occupancy",
+        "/events/{eventId}/programs/{programId}",
+        "/events/{eventId}/programs/{programId}/signups",
+        "/events/{eventId}/programs/{programId}/signups/me",
+        "/events/{eventId}/registrations/me/schedule"
+      ],
+      "human_notes": "Tato vertikála je klíčová z hlediska výkonu a integrity dat (NFR-1, NFR-2, US-F7.4) – řeší souběžný zápis do PostgreSQL přes SELECT FOR UPDATE."
+    },
+    {
+      "slice_id": "slice-5-administration-rbac-exports-audit",
+      "name": "Administrace akce, řízení přístupu (RBAC), CSV export a historie operací",
+      "priority": 5,
+      "status": "pending",
+      "tasks": [
+        {
+          "id": "T5.1",
+          "title": "Matice oprávnění RBAC a filtrace kategorií údajů (US-F6.1, US-F6.2)",
+          "description": "Zavedení serverové kontroly oprávnění ke 4 kategoriím údajů (basic, contact, health, diet) a správa rolí účastníků pořadatelem přes PUT /registrations/{id}/roles.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Zdravotník vidí basic, contact, health, ale nemá přístup k diet (při explicitním dotazu na diet obdrží HTTP 403).",
+            "Pořadatel a administrátor vidí všechny kategorie.",
+            "Člen programového týmu nevidí osobní údaje ostatních účastníků.",
+            "Změna role pořadatelem validuje pravidla pro vedoucího a zapíše se do historie operací."
+          ]
+        },
+        {
+          "id": "T5.2",
+          "title": "Přehled účastníků, vyhledávání a detail registrace (US-F8.2, US-F8.3)",
+          "description": "Implementace GET /events/{eventId}/registrations a GET /registrations/{registrationId} s filtry podle role, stavu, nezletilých bez skupiny a fulltextem bez ohledu na diakritiku.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Dotaz na přehled registrací reaguje do 1 s i při 2 000 záznamech.",
+            "Filtrování minorWithoutGroup=true vrátí pouze nezletilé ve stavu awaiting_group.",
+            "Vyhledávací parametr 'q' vyhledává bez ohledu na velikost písmen a českou diakritiku v jméně, příjmení, e-mailu a kódu registrace.",
+            "V detailu registrace se vrátí jen povolené visibleCategories a seznam přihlášených programů."
+          ]
+        },
+        {
+          "id": "T5.3",
+          "title": "Konfigurovatelný CSV export s ochranou soukromí (US-F8.4)",
+          "description": "Implementace endpointů GET /exports/columns a POST /exports generujícího UTF-8 soubor s BOM a čárkou jako oddělovačem.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "GET /exports/columns vrátí pouze sloupce, ke kterým má uživatel oprávnění dle své role.",
+            "Odeslání prázdného seznamu sloupců vrátí HTTP 422 NO_COLUMNS_SELECTED.",
+            "Výstupní CSV obsahuje UTF-8 BOM, korektní diakritiku a hlavičku odpovídající zvoleným klíčům.",
+            "Každý export se zaznamená do auditního logu se seznamem exportovaných sloupců a počtem řádků."
+          ]
+        },
+        {
+          "id": "T5.4",
+          "title": "Auditní log historie operací (US-F9.1, US-F9.2)",
+          "description": "Implementace neměnného auditního logu a endpointu GET /events/{eventId}/audit-log pro pořadatele a administrátora s filtrováním.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Auditní záznamy obsahují čas, uživatele, akci, cílový objekt a seznam změněných polí.",
+            "Do detailu auditního logu se nikdy neukládají hodnoty zdravotních údajů, pouze informace o změně pole.",
+            "Záznamy jsou řazené sestupně od nejnovějšího a nelze je přes API měnit ani mazat."
+          ]
+        },
+        {
+          "id": "T5.5",
+          "title": "Frontend administrační panel, filtry, exportní dialog a audit log",
+          "description": "Vytvoření administrační tabulky účastníků, modálního okna pro výběr sloupců exportu, detailu účastníka a prohlížeče auditního logu v češtině.",
+          "priority": 2,
+          "acceptance_criteria": [
+            "Administrační tabulka podporuje rychlé vyhledávání, řazení a filtry (včetně filtru na nezletilé bez skupiny).",
+            "Exportní dialog nutí uživatele explicitně vybrat požadované sloupce a nabízí jen oprávněné sloupce.",
+            "Detail účastníka zobrazuje pouze kategorie povolené pro přihlášenou roli.",
+            "Historie změn umožňuje filtrování podle typu akce a dotčeného účastníka."
+          ]
+        },
+        {
+          "id": "T5.6",
+          "title": "Automatizované testy RBAC restrikcí, CSV exportu a auditování",
+          "description": "Komplexní testy v pytest ověřující dodržení matice oprávnění pro všechny role (zdravotník, vedoucí, programák, pořadatel) a integritu auditního logu.",
+          "priority": 1,
+          "acceptance_criteria": [
+            "Testy ověřují, že zdravotník obdrží 403 při pokusu o čtení nebo export dietních údajů.",
+            "Testy ověřují absenci citlivých zdravotních hodnot v auditních tabulkách.",
+            "Testy ověřují správné formátování CSV exportu včetně UTF-8 BOM."
+          ]
+        }
+      ],
+      "allowed_paths": [
+        "backend/app/admin/",
+        "backend/app/exports/",
+        "backend/app/audit/",
+        "backend/tests/test_admin.py",
+        "backend/tests/test_rbac.py",
+        "backend/tests/test_exports.py",
+        "backend/tests/test_audit.py",
+        "frontend/src/features/admin/",
+        "frontend/src/features/exports/",
+        "frontend/src/features/audit/",
+        "frontend/src/api/admin.ts",
+        "frontend/src/api/exports.ts",
+        "frontend/src/api/audit.ts",
+        "frontend/src/tests/admin/"
+      ],
+      "api_endpoints": [
+        "/events/{eventId}/registrations/{registrationId}",
+        "/events/{eventId}/registrations/{registrationId}/roles",
+        "/events/{eventId}/exports/columns",
+        "/events/{eventId}/exports",
+        "/events/{eventId}/audit-log"
+      ],
+      "human_notes": "Tento slice uzavírá MVP: implementuje kompletní matici RBAC ochrany osobních údajů (F6), správu akce a účastníků (F8), CSV exporty a auditní trail (F9)."
+    }
+  ],
+  "manual_override_notes": []
+}
