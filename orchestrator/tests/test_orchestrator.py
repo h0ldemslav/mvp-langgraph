@@ -920,3 +920,57 @@ def test_auto_intervention_log_csv_on_approve_reject_and_rate_limit(
     assert rows_after[-1]["pocita_se_m20"] == "0"
     assert rows_after[-1]["cas_behu_min"] == "0.0"
     assert rows_after[-1]["volani_llm"] == "0"
+
+    trace_path = temp_workspace.runs_dir / f"{thread_id}_trace.log"
+    assert trace_path.exists()
+    trace_text = trace_path.read_text(encoding="utf-8")
+    assert "[NODE] team_lead_dispatch -> slice-1" in trace_text
+    assert "[NODE] fullstack_worker | slice=slice-1" in trace_text
+    assert "[TEST RESULT] PASSED" in trace_text
+    assert "[QA VERDICT] slice=slice-1" in trace_text
+
+
+def test_trace_callback_logs_http_status_on_response_and_error(tmp_path: Path):
+    from uuid import uuid4
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    from trace_log import TraceCallbackHandler
+
+    log_file = tmp_path / "api_trace.log"
+    handler = TraceCallbackHandler(log_path=log_file)
+    run_id = uuid4()
+    handler.on_chat_model_start(
+        {"id": ["ChatGoogleGenerativeAI"]},
+        [],
+        run_id=run_id,
+        invocation_params={"model": "gemini-3.1-flash-lite"},
+    )
+    handler.on_llm_end(
+        LLMResult(
+            generations=[
+                [
+                    ChatGeneration(
+                        message=AIMessage(
+                            content="ok",
+                            response_metadata={"model_name": "gemini-3.1-flash-lite", "finish_reason": "STOP"},
+                            usage_metadata={"input_tokens": 12, "output_tokens": 3, "total_tokens": 15},
+                        ),
+                        generation_info={"finish_reason": "STOP"},
+                    )
+                ]
+            ]
+        ),
+        run_id=run_id,
+    )
+    err_run_id = uuid4()
+    handler.on_chat_model_start(
+        {"id": ["ChatGoogleGenerativeAI"]},
+        [],
+        run_id=err_run_id,
+        invocation_params={"model": "gemini-3.1-flash-lite"},
+    )
+    handler.on_llm_error(RuntimeError("429 RESOURCE_EXHAUSTED"), run_id=err_run_id)
+
+    content = log_file.read_text(encoding="utf-8")
+    assert "status=HTTP 200 OK | finish=STOP" in content
+    assert "in=12 | out=3" in content
+    assert "status=HTTP 429" in content

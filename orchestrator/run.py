@@ -16,6 +16,12 @@ from config import Settings, get_settings, is_retryable_llm_error
 from graph import build_graph, create_sqlite_saver
 from models import FeatureSlice, HumanDecision
 from state import create_initial_state
+from trace_log import (
+    TraceCallbackHandler,
+    reset_active_trace_log,
+    set_active_trace_log,
+    trace_log_path,
+)
 
 INTERVENTION_CSV_HEADER = [
     "timestamp",
@@ -370,8 +376,15 @@ def _invoke_timed(
     """Invoke graph while measuring only active execution time (excluding HITL/quota pauses)."""
     t0 = time.monotonic()
     started_ts = start_stamp or _now_stamp()
+    log_path = trace_log_path(runs_dir, thread_id) if runs_dir else None
+    handler = TraceCallbackHandler(log_path=log_path)
+    trace_tokens = set_active_trace_log(log_path, handler)
+    invoke_callbacks = list(config.get("callbacks") or [])
+    if not any(isinstance(cb, TraceCallbackHandler) for cb in invoke_callbacks):
+        invoke_callbacks.append(handler)
+    invoke_config = {**config, "callbacks": invoke_callbacks}
     try:
-        graph.invoke(payload, config)
+        graph.invoke(payload, invoke_config)
     except BaseException as exc:
         step_elapsed = max(0.0, time.monotonic() - t0)
         if runs_dir:
@@ -410,6 +423,8 @@ def _invoke_timed(
                 )
                 print(f"[{pause_ts}] RATE_LIMIT_PAUSE logged for {milnik} -> {_intervention_log_path(runs_dir, thread_id)}")
         raise
+    finally:
+        reset_active_trace_log(trace_tokens)
 
     step_elapsed = max(0.0, time.monotonic() - t0)
     updated = graph.get_state(config)
@@ -642,6 +657,7 @@ def run_cli(
             print(format_slice_progress(snapshot.values, baseline=baseline, active_seconds=active_sec))
             print(f"M22 metrics saved to: {metrics_path}")
             print(f"Intervention log saved to: {_intervention_log_path(cfg.runs_dir, thread_id)}")
+            print(f"Trace log saved to: {trace_log_path(cfg.runs_dir, thread_id)}")
             return 0
 
 

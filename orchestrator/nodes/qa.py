@@ -7,6 +7,7 @@ from config import Settings, get_qa_llm, get_settings, invoke_structured_with_us
 from models import FeatureSlice, QAReport
 from state import AgentState
 from tools import extract_openapi_excerpt, load_slice_files
+from trace_log import trace
 
 
 def _get_current_slice(state: AgentState) -> FeatureSlice:
@@ -27,6 +28,7 @@ def qa_reviewer(
     cfg = settings or get_settings()
     current_slice = _get_current_slice(state)
     cycle_num = state.get("qa_cycle", 0) + 1
+    trace(f"[NODE] qa_reviewer | slice={current_slice.slice_id} | cycle={cycle_num}")
 
     openapi_excerpt = extract_openapi_excerpt(
         cfg.specs_dir / "openAPI.yaml",
@@ -46,9 +48,13 @@ def qa_reviewer(
         "You are an independent QA & Application Security Reviewer.\n"
         f"Review QA cycle #{cycle_num} for the feature slice below against:\n"
         "1. Slice tasks and acceptance criteria\n"
-        "2. openAPI.yaml contract compliance (routes, status codes, schemas, error codes)\n"
+        "2. Exact openAPI.yaml contract compliance (routes, HTTP status codes, exact JSON property names and types, ErrorCode enum values)\n"
         "3. Security best practices (server-side RBAC, auth checks, input validation, no data leaks, no SQLi/XSS)\n"
         "4. Automated test coverage and test pass status (if tests failed, `passed` MUST be False)\n\n"
+        "IMPORTANT REVIEW & FIX-RECOMMENDATION RULES:\n"
+        "- If any automated test failed or any contract/security check failed, perform a step-by-step root-cause trace across the provided files (check imports, dependency injection, shared global/in-memory state between tests, DB persistence, and exact schema field names).\n"
+        "- In `fix_instructions`, write concrete, numbered, actionable step-by-step fix instructions naming the exact file paths, functions/classes, and exact changes required so the developer can fix the root cause immediately without guessing.\n"
+        "- Do NOT give vague advice like 'inspect X' or 'check Y'—explain WHY it failed and WHAT exact change fixes it.\n\n"
         f"# Active Feature Slice\n{slice_json}\n\n"
         f"# Relevant OpenAPI Excerpt\n```yaml\n{openapi_excerpt}\n```\n\n"
         f"# Team Lead Handoff Package\n{handoff_context}\n"
@@ -59,6 +65,13 @@ def qa_reviewer(
         reviewer_llm, QAReport, prompt
     )
     report = report.model_copy(update={"cycle": cycle_num})
+    trace(
+        f"[QA VERDICT] slice={current_slice.slice_id} | cycle={cycle_num} | "
+        f"passed={report.passed} | issues={len(report.issues)} | fixes={len(report.fix_instructions)} | "
+        f"summary={report.summary[:160]}"
+    )
+    for idx, step in enumerate(report.fix_instructions, start=1):
+        trace(f"  [QA FIX {idx}] {step[:220]}")
 
     return {
         "latest_qa_report": report,

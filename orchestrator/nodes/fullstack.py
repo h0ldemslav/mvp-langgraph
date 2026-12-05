@@ -15,6 +15,7 @@ from config import Settings, get_settings, get_worker_llm, summarize_agent_messa
 from models import FeatureSlice
 from state import AgentState
 from tools import extract_openapi_excerpt, load_slice_files, make_worker_tools
+from trace_log import TraceCallbackHandler, get_active_trace_handler, trace
 
 
 def _get_current_slice(state: AgentState) -> FeatureSlice:
@@ -79,6 +80,10 @@ def fullstack_worker(
     """Isolated worker implementing backend, frontend, and tests only within active allowed_paths."""
     cfg = settings or get_settings()
     current_slice = _get_current_slice(state)
+    trace(
+        f"[NODE] fullstack_worker | slice={current_slice.slice_id} | "
+        f"test_fix_attempt={state.get('test_fix_attempts', 0)} | qa_cycle={state.get('qa_cycle', 0)}"
+    )
     initial_prompt_path = cfg.specs_dir / "initial-prompt.md"
     initial_prompt = (
         initial_prompt_path.read_text(encoding="utf-8").strip()
@@ -110,9 +115,10 @@ def fullstack_worker(
     worker_llm = llm or get_worker_llm(cfg)
     tools = make_worker_tools(current_slice.allowed_paths, repo_root=cfg.repo_root)
     agent = create_agent(worker_llm, tools=tools, system_prompt=sys_prompt)
+    handler = get_active_trace_handler() or TraceCallbackHandler()
     result = agent.invoke(
         {"messages": [HumanMessage(content=user_prompt)]},
-        config={"recursion_limit": 80},
+        config={"recursion_limit": 80, "callbacks": [handler]},
     )
     in_tok, out_tok, calls = summarize_agent_messages_usage(result.get("messages", []))
     return {
@@ -153,6 +159,7 @@ def local_test_runner(
 ) -> Command:
     """Deterministic node (0 LLM calls): execute local test suite and route based on attempts."""
     cfg = settings or get_settings()
+    trace(f"[NODE] local_test_runner | slice={state.get('current_slice_id')} | attempt={state.get('test_fix_attempts', 0)}")
     outputs: list[str] = []
     overall_passed = True
     ran_any = False
@@ -213,6 +220,7 @@ def local_test_runner(
     attempts = state.get("test_fix_attempts", 0)
 
     if overall_passed:
+        trace(f"[TEST RESULT] PASSED -> handoff to QA (fix_attempts={attempts})")
         return Command(
             goto="team_lead_handoff_to_qa",
             update={
@@ -221,7 +229,9 @@ def local_test_runner(
             },
         )
 
+    tail_summary = " | ".join(line.strip() for line in combined_output.splitlines()[-6:] if line.strip())
     if attempts < cfg.max_test_fix_attempts:
+        trace(f"[TEST RESULT] FAILED -> retry fullstack_worker ({attempts + 1}/{cfg.max_test_fix_attempts}) | {tail_summary[:220]}")
         return Command(
             goto="fullstack_worker",
             update={
@@ -231,6 +241,7 @@ def local_test_runner(
             },
         )
 
+    trace(f"[TEST RESULT] FAILED (max retries reached) -> handoff to QA | {tail_summary[:220]}")
     return Command(
         goto="team_lead_handoff_to_qa",
         update={

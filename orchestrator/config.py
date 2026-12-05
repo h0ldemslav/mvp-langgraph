@@ -73,7 +73,7 @@ def get_settings(
         runs_dir=(runs_dir or ORCHESTRATOR_DIR / "runs").resolve(),
         team_lead_model=os.getenv("TEAM_LEAD_MODEL", "gemini-3.8-flash"),
         qa_model=os.getenv("QA_MODEL", "gemini-3.8-flash"),
-        worker_model=os.getenv("WORKER_MODEL", "gemini-3.5-flash-lite"),
+        worker_model=os.getenv("WORKER_MODEL", "gemini-3.1-flash-lite"),
         max_test_fix_attempts=int(os.getenv("MAX_TEST_FIX_ATTEMPTS", "3")),
         max_qa_cycles=int(os.getenv("MAX_QA_CYCLES", "3")),
         requests_per_second=float(os.getenv("REQUESTS_PER_SECOND", "0.2")),

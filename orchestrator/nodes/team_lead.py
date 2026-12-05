@@ -12,6 +12,7 @@ from config import Settings, get_settings, get_team_lead_llm, invoke_structured_
 from models import BacklogPlan, FeatureSlice, GeneratedBacklogPlan, QAReport
 from state import AgentState
 from tools import load_slice_files, sanitize_allowed_paths
+from trace_log import trace
 
 
 def load_backlog(backlog_path: Path) -> BacklogPlan | None:
@@ -182,6 +183,7 @@ def team_lead_dispatch(
     in_progress = [s for s in backlog if s.status == "in_progress"]
     if in_progress:
         active_slice = in_progress[0]
+        trace(f"[NODE] team_lead_dispatch -> {active_slice.slice_id} (resume/feedback)")
         return Command(
             goto="fullstack_worker",
             update={
@@ -201,6 +203,7 @@ def team_lead_dispatch(
     pending = [s for s in backlog if s.status == "pending"]
 
     if not pending:
+        trace("[NODE] team_lead_dispatch -> END (no pending slices left)")
         return Command(
             goto=END,
             update={
@@ -211,6 +214,7 @@ def team_lead_dispatch(
         )
 
     next_slice = sorted(pending, key=lambda s: s.priority)[0]
+    trace(f"[NODE] team_lead_dispatch -> {next_slice.slice_id} (priority={next_slice.priority})")
     updated_backlog = [
         s.model_copy(update={"status": "in_progress"}) if s.slice_id == next_slice.slice_id else s
         for s in backlog
@@ -269,6 +273,10 @@ def team_lead_handoff_to_qa(
     cfg = settings or get_settings()
     current_slice = _get_current_slice(state)
     slice_files = load_slice_files(current_slice.allowed_paths, repo_root=cfg.repo_root)
+    trace(
+        f"[NODE] team_lead_handoff_to_qa | slice={current_slice.slice_id} | "
+        f"files={len(slice_files)} | tests_passed={state.get('tests_passed', False)}"
+    )
     git_diff = _collect_git_diff(cfg.repo_root, current_slice.allowed_paths)
 
     parts = [
@@ -306,6 +314,7 @@ def team_lead_route_qa(
     qa_cycle = state.get("qa_cycle", 0)
 
     if not report.passed and qa_cycle < cfg.max_qa_cycles:
+        trace(f"[NODE] team_lead_route_qa -> fullstack_worker (qa_cycle={qa_cycle + 1}/{cfg.max_qa_cycles})")
         instructions = "\n".join(f"- {item}" for item in report.fix_instructions)
         if not instructions:
             instructions = "\n".join(f"- {item}" for item in report.issues) or report.summary
@@ -320,6 +329,7 @@ def team_lead_route_qa(
             },
         )
 
+    trace(f"[NODE] team_lead_route_qa -> team_lead_report (passed={report.passed}, qa_cycle={qa_cycle})")
     return Command(
         goto="team_lead_report",
         update={
