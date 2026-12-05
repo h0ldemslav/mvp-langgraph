@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from typing import Optional, List
+from fastapi import APIRouter, Depends, HTTPException, status, Query
+from pydantic import BaseModel, Field, ConfigDict
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db, UserDB, EventDB
+from app.core.auth import get_current_user
+from app.auth.router import is_user_admin
+import uuid
+
+router = APIRouter(tags=["events"])
+
+class EventModel(BaseModel):
+    id: str
+    name: str
+    description: Optional[str] = None
+    startDate: str
+    endDate: str
+    registrationOpensAt: str
+    registrationClosesAt: str
+    programSelectionOpensAt: Optional[str] = None
+    programSelectionClosesAt: Optional[str] = None
+    capacity: Optional[int] = None
+    maxGroupSize: Optional[int] = None
+    organizerUserIds: List[str] = []
+    openRoles: List[str] = ["participant", "group_leader"]
+    createdAt: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+class EventInput(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    description: Optional[str] = None
+    startDate: datetime
+    endDate: datetime
+    registrationOpensAt: datetime
+    registrationClosesAt: datetime
+    programSelectionOpensAt: Optional[datetime] = None
+    programSelectionClosesAt: Optional[datetime] = None
+    capacity: Optional[int] = Field(None, ge=1)
+    maxGroupSize: Optional[int] = Field(None, ge=1)
+    organizerUserIds: List[str] = []
+    openRoles: List[str] = ["participant", "group_leader"]
+
+class EventPatch(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=255)
+    description: Optional[str] = None
+    startDate: Optional[datetime] = None
+    endDate: Optional[datetime] = None
+    registrationOpensAt: Optional[datetime] = None
+    registrationClosesAt: Optional[datetime] = None
+    programSelectionOpensAt: Optional[datetime] = None
+    programSelectionClosesAt: Optional[datetime] = None
+    capacity: Optional[int] = Field(None, ge=1)
+    maxGroupSize: Optional[int] = Field(None, ge=1)
+    organizerUserIds: Optional[List[str]] = None
+    openRoles: Optional[List[str]] = None
+
+def event_to_dict(e: EventDB) -> dict:
+    return {
+        "id": str(e.id),
+        "name": e.name,
+        "description": e.description,
+        "startDate": e.start_date.isoformat(),
+        "endDate": e.end_date.isoformat(),
+        "registrationOpensAt": e.registration_starts_at.isoformat(),
+        "registrationClosesAt": e.registration_ends_at.isoformat(),
+        "programSelectionOpensAt": e.program_selection_starts_at.isoformat() if e.program_selection_starts_at else None,
+        "programSelectionClosesAt": e.program_selection_ends_at.isoformat() if e.program_selection_ends_at else None,
+        "capacity": e.max_capacity,
+        "maxGroupSize": e.max_group_size,
+        "organizerUserIds": [str(e.main_organizer_user_id)] if e.main_organizer_user_id else [],
+        "openRoles": e.allowed_roles.split(",") if e.allowed_roles else ["participant", "group_leader"],
+        "createdAt": e.created_at.isoformat(),
+    }
+
+@router.get("/events", response_model=dict)
+def get_events(
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> dict:
+    query = db.query(EventDB)
+    total = query.count()
+    events = query.offset((page - 1) * pageSize).limit(pageSize).all()
+    return {
+        "items": [event_to_dict(e) for e in events],
+        "page": page,
+        "pageSize": pageSize,
+        "total": total,
+    }
+
+@router.post("/events", response_model=EventModel, status_code=status.HTTP_201_CREATED)
+def create_event(
+    payload: EventInput,
+    current_user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    if not is_user_admin(current_user):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only administrators can create events")
+
+    organizer_id = uuid.UUID(payload.organizerUserIds[0]) if payload.organizerUserIds else current_user.id
+    event = EventDB(
+        name=payload.name,
+        description=payload.description,
+        start_date=payload.startDate,
+        end_date=payload.endDate,
+        registration_starts_at=payload.registrationOpensAt,
+        registration_ends_at=payload.registrationClosesAt,
+        program_selection_starts_at=payload.programSelectionOpensAt,
+        program_selection_ends_at=payload.programSelectionClosesAt,
+        max_capacity=payload.capacity,
+        max_group_size=payload.maxGroupSize,
+        main_organizer_user_id=organizer_id,
+        allowed_roles=",".join(payload.openRoles),
+    )
+    db.add(event)
+    db.commit()
+    db.refresh(event)
+    return event_to_dict(event)
+
+@router.get("/events/{eventId}", response_model=EventModel)
+def get_event_detail(eventId: str, db: Session = Depends(get_db)) -> dict:
+    try:
+        ev_uuid = uuid.UUID(eventId)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    event = db.query(EventDB).filter(EventDB.id == ev_uuid).first()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    return event_to_dict(event)
+
+@router.patch("/events/{eventId}", response_model=EventModel)
+def patch_event(
+    eventId: str,
+    payload: EventPatch,
+    current_user: UserDB = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    try:
+        ev_uuid = uuid.UUID(eventId)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    
+    event = db.query(EventDB).filter(EventDB.id == ev_uuid).first()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
+    
+    if not (current_user.is_admin or current_user.id == event.main_organizer_user_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to edit this event")
+    
+    if payload.organizerUserIds is not None and not current_user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only admins can change organizers")
+    
+    if payload.name is not None: event.name = payload.name
+    if payload.description is not None: event.description = payload.description
+    if payload.startDate is not None: event.start_date = payload.startDate
+    if payload.endDate is not None: event.end_date = payload.endDate
+    if payload.registrationOpensAt is not None: event.registration_starts_at = payload.registrationOpensAt
+    if payload.registrationClosesAt is not None: event.registration_ends_at = payload.registrationClosesAt
+    if payload.programSelectionOpensAt is not None: event.program_selection_starts_at = payload.programSelectionOpensAt
+    if payload.programSelectionClosesAt is not None: event.program_selection_ends_at = payload.programSelectionClosesAt
+    if payload.capacity is not None: event.max_capacity = payload.capacity
+    if payload.maxGroupSize is not None: event.max_group_size = payload.maxGroupSize
+    if payload.openRoles is not None: event.allowed_roles = ",".join(payload.openRoles)
+    if payload.organizerUserIds is not None and payload.organizerUserIds:
+        event.main_organizer_user_id = uuid.UUID(payload.organizerUserIds[0])
+        
+    db.commit()
+    db.refresh(event)
+    return event_to_dict(event)
