@@ -112,7 +112,7 @@ def fullstack_worker(
     agent = create_agent(worker_llm, tools=tools, system_prompt=sys_prompt)
     result = agent.invoke(
         {"messages": [HumanMessage(content=user_prompt)]},
-        config={"recursion_limit": 24},
+        config={"recursion_limit": 80},
     )
     in_tok, out_tok, calls = summarize_agent_messages_usage(result.get("messages", []))
     return {

@@ -4,7 +4,7 @@
       "slice_id": "slice-1-foundation-auth-events",
       "name": "Základ systému, simulace skautIS přihlášení, správa akcí a testovací podpora",
       "priority": 1,
-      "status": "pending",
+      "status": "in_progress",
       "tasks": [
         {
           "id": "T1.1",
@@ -67,19 +67,24 @@
         }
       ],
       "allowed_paths": [
+        "backend/app/main.py",
         "backend/app/core/",
         "backend/app/auth/",
         "backend/app/events/",
         "backend/app/testing/",
+        "backend/alembic/",
+        "backend/alembic.ini",
         "backend/tests/test_auth.py",
         "backend/tests/test_events.py",
         "backend/tests/test_testing_endpoints.py",
+        "frontend/src/App.tsx",
         "frontend/src/features/auth/",
         "frontend/src/features/events/",
         "frontend/src/components/",
         "frontend/src/api/auth.ts",
         "frontend/src/api/events.ts",
-        "frontend/src/tests/auth/"
+        "frontend/src/tests/auth/",
+        "docker-compose.yml"
       ],
       "api_endpoints": [
         "/auth/logout",
@@ -149,9 +154,11 @@
         }
       ],
       "allowed_paths": [
+        "backend/app/main.py",
         "backend/app/registrations/",
         "backend/app/common/code_generator.py",
         "backend/tests/test_registrations.py",
+        "frontend/src/App.tsx",
         "frontend/src/features/registration/",
         "frontend/src/api/registrations.ts",
         "frontend/src/tests/registration/"
@@ -217,10 +224,12 @@
         }
       ],
       "allowed_paths": [
+        "backend/app/main.py",
         "backend/app/groups/",
         "backend/app/rules/minors.py",
         "backend/tests/test_groups.py",
         "backend/tests/test_minors.py",
+        "frontend/src/App.tsx",
         "frontend/src/features/groups/",
         "frontend/src/api/groups.ts",
         "frontend/src/tests/groups/"
@@ -298,10 +307,12 @@
         }
       ],
       "allowed_paths": [
+        "backend/app/main.py",
         "backend/app/programs/",
         "backend/app/concurrency/",
         "backend/tests/test_programs.py",
         "backend/tests/test_concurrent_signups.py",
+        "frontend/src/App.tsx",
         "frontend/src/features/programs/",
         "frontend/src/api/programs.ts",
         "frontend/src/tests/programs/"
@@ -394,6 +405,7 @@
         }
       ],
       "allowed_paths": [
+        "backend/app/main.py",
         "backend/app/admin/",
         "backend/app/exports/",
         "backend/app/audit/",
@@ -401,13 +413,15 @@
         "backend/tests/test_rbac.py",
         "backend/tests/test_exports.py",
         "backend/tests/test_audit.py",
+        "frontend/src/App.tsx",
         "frontend/src/features/admin/",
         "frontend/src/features/exports/",
         "frontend/src/features/audit/",
         "frontend/src/api/admin.ts",
         "frontend/src/api/exports.ts",
         "frontend/src/api/audit.ts",
-        "frontend/src/tests/admin/"
+        "frontend/src/tests/admin/",
+        "docs/"
       ],
       "api_endpoints": [
         "/events/{eventId}/registrations/{registrationId}",
