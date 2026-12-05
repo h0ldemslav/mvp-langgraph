@@ -13,3 +13,6 @@ Thumbs.db
 
 # Tests
 .coverage
+
+# Orchestrator
+feedback.txt

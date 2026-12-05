@@ -111,6 +111,16 @@ orchestrator/.venv/bin/python orchestrator/run.py --thread-id mvp-project
 - Press `Ctrl+C` at any prompt or during execution to pause safely; progress is persisted in `orchestrator/checkpoints.db`.
 - Telemetry (cumulative totals and per-step `step_delta` since the last HITL gate: `llm_calls`, `input_tokens`, `output_tokens`, active `duration_minutes` / `active_seconds` excluding HITL and overnight quota pauses, plus `wall_clock_minutes` and `human_intervention_score`) is printed at every HITL gate and saved to `orchestrator/runs/<thread_id>_metrics.json`.
 
+### Feedback input
+
+A long feedback text with special characters (e.g. Czech diacritics) may not fit into the terminal buffer when pasting.
+
+To prevent this, when the orchestrator asks for feedback, the script opens a paste window, which needs Tkinter.
+
+- Homebrew Python: install the Tk package that matches your Python version, for example `brew install python-tk@3.11` for Python 3.11. Check the version with `python3 --version`.
+- python.org installer: Tkinter is included.
+- Without Tkinter: save the notes in `feedback.txt` next to `run.py`. The script will read that file directly. Or paste the text directly (only very short feedback)
+
 ### Resuming After Free-Tier Quota Limits or Crashes
 
 If a run stops mid-execution (for example, after exhausting daily Gemini RPD quota), simply re-run with the **exact same `--thread-id`**:

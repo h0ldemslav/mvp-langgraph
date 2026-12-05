@@ -256,6 +256,7 @@ def make_worker_tools(
     """Create read/list/write tools for fullstack_worker bound to the active slice's allowed_paths."""
     root = (repo_root or REPO_ROOT).resolve()
     scoped_allowed = list(allowed_paths)
+    identical_write_counts: dict[str, int] = {}
 
     @tool
     def read_file(file_path: str) -> str:
@@ -270,6 +271,25 @@ def make_worker_tools(
     @tool
     def write_file(file_path: str, content: str) -> str:
         """Write UTF-8 content to a file strictly inside the active slice's allowed_paths."""
+        allowed, err = is_path_allowed(file_path, scoped_allowed, repo_root=root)
+        if not allowed:
+            return err
+
+        target = (root / file_path.strip().replace("\\", "/")).resolve()
+        if target.exists() and target.is_file():
+            try:
+                if target.read_text(encoding="utf-8") == content:
+                    rel = target.relative_to(root).as_posix()
+                    count = identical_write_counts.get(rel, 0) + 1
+                    identical_write_counts[rel] = count
+                    return (
+                        f"NO-OP: '{rel}' already has this exact content on disk (repeat #{count}). "
+                        "Do NOT call write_file on this file again. Move to another file or stop "
+                        "calling tools and summarize your changes so tests can run."
+                    )
+            except Exception:
+                pass
+
         return write_slice_file(file_path, content, scoped_allowed, repo_root=root)
 
     return [read_file, list_directory, write_file]

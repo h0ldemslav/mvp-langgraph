@@ -333,6 +333,63 @@ def display_interrupt_payload(payload: Any) -> str:
     return str(gate)
 
 
+def _paste_window(tk) -> str:
+    """Open a small window where the user pastes feedback and clicks Submit."""
+    result = {"text": ""}
+    root = tk.Tk()
+    root.title("Paste feedback")
+    root.lift()
+    box = tk.Text(root, width=100, height=30, wrap="word")
+    box.pack(padx=10, pady=10)
+
+    def submit() -> None:
+        result["text"] = box.get("1.0", "end-1c").strip()
+        root.destroy()
+
+    tk.Button(root, text="Submit", command=submit).pack(pady=(0, 10))
+    root.mainloop()
+    return result["text"]
+
+
+def _read_multiline_input(prompt_text: str) -> str:
+    """Get feedback from a paste window, then feedback.txt, then the terminal."""
+    print(prompt_text)
+
+    # 1. Paste window, if this Python has Tk and a display is available.
+    try:
+        import tkinter as tk
+    except ImportError:
+        tk = None
+    if tk is not None:
+        try:
+            text = _paste_window(tk)
+            if text:
+                return text
+        except tk.TclError:
+            pass  # no display (e.g. SSH) or Tk is broken; fall through
+
+    # 2. feedback.txt next to cli.py.
+    feedback_file = Path(__file__).resolve().parent / "feedback.txt"
+    if feedback_file.is_file():
+        text = feedback_file.read_text(encoding="utf-8").strip()
+        if text:
+            print(f"Read {len(text)} characters from {feedback_file.name}")
+            return text
+
+    # 3. Terminal paste as a last resort (short text only).
+    print("Paste the notes, then type END on its own line:")
+    lines: list[str] = []
+    while True:
+        try:
+            line = input()
+        except EOFError:
+            break
+        if line.strip() == "END":
+            break
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
 def prompt_human_decision(gate: str) -> HumanDecision:
     """Prompt the operator on stdin for approve / feedback / manual_override."""
     valid_actions = (
@@ -349,14 +406,18 @@ def prompt_human_decision(gate: str) -> HumanDecision:
             continue
 
         if raw_action == "feedback":
-            notes = input("Enter feedback notes: ").strip()
+            notes = _read_multiline_input(
+                "Enter feedback notes (multiline paste OK; finish with a line containing only 'END' or Ctrl+D):"
+            )
             if not notes:
                 print("Feedback notes cannot be empty.")
                 continue
             return HumanDecision(action="feedback", notes=notes)
 
         if raw_action == "manual_override":
-            notes = input("Optional manual override notes (press Enter to skip): ").strip()
+            notes = _read_multiline_input(
+                "Optional manual override notes (multiline OK; type 'END' on a new line or Ctrl+D to finish/skip):"
+            )
             return HumanDecision(action="manual_override", notes=notes or None)
 
         return HumanDecision(action="approve")

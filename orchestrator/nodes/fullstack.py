@@ -42,6 +42,7 @@ def _build_worker_prompts(
         "You MUST implement backend code, frontend code, and automated tests strictly inside the\n"
         "slice's allowed_paths using the provided write_file tool. Never write outside allowed_paths.\n"
         "You may read shared scaffold files read-only via read_file/list_directory.\n"
+        "Never rewrite a file with identical content; once all required files are written, stop calling tools and return a concise summary.\n"
         "Follow the project brief, OpenAPI excerpt, and slice acceptance criteria exactly."
     )
 

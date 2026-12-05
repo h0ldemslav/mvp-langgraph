@@ -974,3 +974,25 @@ def test_trace_callback_logs_http_status_on_response_and_error(tmp_path: Path):
     assert "status=HTTP 200 OK | finish=STOP" in content
     assert "in=12 | out=3" in content
     assert "status=HTTP 429" in content
+
+
+def test_prompt_human_decision_multiline_feedback(monkeypatch):
+    import sys
+    from run import prompt_human_decision
+
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    entered = iter(["feedback", "Line 1: fix bulk-users", "", "Line 2: fix capacity", "END"])
+    monkeypatch.setattr("builtins.input", lambda *args: next(entered))
+    decision = prompt_human_decision("browser_review")
+    assert decision.action == "feedback"
+    assert decision.notes == "Line 1: fix bulk-users\n\nLine 2: fix capacity"
+
+
+def test_worker_write_file_blocks_identical_rewrite_loop(temp_workspace: Settings):
+    allowed = ["backend/app/auth/"]
+    tools = {t.name: t for t in make_worker_tools(allowed, repo_root=temp_workspace.repo_root)}
+    first = tools["write_file"].invoke({"file_path": "backend/app/auth/x.py", "content": "A = 1\n"})
+    second = tools["write_file"].invoke({"file_path": "backend/app/auth/x.py", "content": "A = 1\n"})
+    assert first.startswith("OK:")
+    assert second.startswith("NO-OP:")
+    assert "repeat #1" in second
