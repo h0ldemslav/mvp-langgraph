@@ -5,6 +5,9 @@ from app.main import app
 client = TestClient(app)
 
 def test_registration_flow():
+    # 0. Reset database for clean isolation
+    client.post("/api/v1/test/reset")
+
     # 1. Login as user
     persons_res = client.get("/api/v1/auth/skautis-mock/persons")
     person = persons_res.json()["items"][1] # Marie Skautská

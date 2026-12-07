@@ -4,20 +4,24 @@ import { getAuthMe, logoutUser, AuthUser } from '../../api/auth';
 interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
+  prefill: any | null;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
+  setPrefill: (prefill: any) => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [prefill, setPrefill] = useState<any | null>(null);
   const [loading, setLoading] = useState(true);
 
   const fetchUser = async () => {
     const token = localStorage.getItem('junak_token');
     if (!token) {
       setUser(null);
+      setPrefill(null);
       setLoading(false);
       return;
     }
@@ -27,6 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (err) {
       localStorage.removeItem('junak_token');
       setUser(null);
+      setPrefill(null);
     } finally {
       setLoading(false);
     }
@@ -44,11 +49,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     localStorage.removeItem('junak_token');
     setUser(null);
+    setPrefill(null);
     window.location.href = '/';
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, logout, refreshUser: fetchUser }}>
+    <AuthContext.Provider value={{ user, loading, prefill, logout, refreshUser: fetchUser, setPrefill }}>
       {children}
     </AuthContext.Provider>
   );

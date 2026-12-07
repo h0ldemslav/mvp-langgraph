@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { createRegistration } from '../../api/registrations';
 import { useAuth } from '../auth/AuthContext';
 
@@ -11,38 +11,62 @@ interface RegistrationModalProps {
 }
 
 export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSuccess }: RegistrationModalProps) {
-  const { user } = useAuth();
-  const [step, setStep] = useState<number>(1); // 1: Role & Basic, 2: Contact, 3: Health, 4: Diet, 5: Confirmation
+  const { prefill } = useAuth();
+  const [role, setRole] = useState<'participant' | 'group_leader'>('participant');
+  const [groupCode, setGroupCode] = useState('');
   
-  const [role, setRole] = useState<string>('participant');
-  const [firstName, setFirstName] = useState(user?.firstName || '');
-  const [lastName, setLastName] = useState(user?.lastName || '');
-  const [birthDate, setBirthDate] = useState(user?.birthDate || '1995-05-15');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [birthDate, setBirthDate] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
   
-  const [email, setEmail] = useState(user?.email || '');
-  const [phone, setPhone] = useState(user?.phone || '+420123456789');
-
   const [conditions, setConditions] = useState('');
   const [allergies, setAllergies] = useState('');
   const [medications, setMedications] = useState('');
-
   const [dietNotes, setDietNotes] = useState('');
 
-  const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successReg, setSuccessReg] = useState<any | null>(null);
+  const [successData, setSuccessData] = useState<any>(null);
+
+  useEffect(() => {
+    if (prefill) {
+      if (prefill.basic) {
+        setFirstName(prefill.basic.firstName || '');
+        setLastName(prefill.basic.lastName || '');
+        if (prefill.basic.birthDate) {
+          setBirthDate(prefill.basic.birthDate);
+        }
+      }
+      if (prefill.contact) {
+        setEmail(prefill.contact.email || '');
+        setPhone(prefill.contact.phone || '');
+      }
+    }
+  }, [prefill]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setSubmitting(true);
 
+    if (!birthDate) {
+      setErrorMsg('Datum narození je povinné.');
+      return;
+    }
+    const bDate = new Date(birthDate);
+    if (bDate > new Date()) {
+      setErrorMsg('Datum narození musí být v minulosti.');
+      return;
+    }
+
+    setLoading(true);
     try {
       const payload = {
         role,
-        groupCode: null,
+        groupCode: groupCode || null,
         data: {
           basic: {
             firstName,
@@ -60,278 +84,224 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
           },
           diet: {
             notes: dietNotes || null,
-          }
-        }
+          },
+        },
       };
 
-      const res = await createRegistration(eventId, payload);
-      setSuccessReg(res);
-      setStep(5); // Confirmation step
-      onSuccess();
+      const result = await createRegistration(eventId, payload);
+      setSuccessData(result);
     } catch (err: any) {
-      if (err.code === 'ALREADY_REGISTERED') {
-        setErrorMsg('Tento uživatel je již na akci registrován.');
-      } else if (err.code === 'EVENT_FULL') {
-        setErrorMsg('Kapacita akce je již naplněna.');
-      } else if (err.code === 'REGISTRATION_CLOSED') {
-        setErrorMsg('Registrace na tuto akci je uzavřena.');
-      } else if (err.code === 'LEADER_MUST_BE_ADULT') {
-        setErrorMsg('Vedení družiny (group_leader) vyžaduje plnoletost.');
-      } else {
-        setErrorMsg(err.message || 'Chyba při odesílání registrace.');
+      let msg = err.message || 'Nastala chyba při registraci.';
+      if (err.code === 'REGISTRATION_CLOSED') msg = 'Registrace na tuto akci je uzavřena (REGISTRATION_CLOSED).';
+      else if (err.code === 'EVENT_FULL') msg = 'Kapacita akce je naplněna (EVENT_FULL).';
+      else if (err.code === 'ALREADY_REGISTERED') msg = 'Uživatel je již na tuto akci registrován (ALREADY_REGISTERED).';
+      else if (err.code === 'LEADER_MUST_BE_ADULT') msg = 'Vedoucí oddílu/družiny musí být dospělý (LEADER_MUST_BE_ADULT).';
+      else if (err.errors && Array.isArray(err.errors)) {
+        msg = err.errors.map((e: any) => `${e.field}: ${e.message}`).join(', ');
       }
+      setErrorMsg(msg);
     } finally {
-      setSubmitting(false);
+      setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4" role="dialog" aria-modal="true">
-      <div className="bg-white rounded-lg shadow-xl max-w-xl w-full p-6 relative max-h-[90vh] overflow-y-auto">
-        <button
-          onClick={onClose}
-          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 font-bold text-lg"
-          aria-label="Zavřít"
-        >
-          ✕
-        </button>
-
-        <h3 className="text-xl font-bold text-emerald-900 mb-1">Registrace na akci</h3>
-        <p className="text-xs text-gray-500 mb-6">{eventName}</p>
-
-        {step < 5 && (
-          <div className="flex mb-6 text-xs font-semibold border-b border-gray-200 pb-3">
-            <span className={`flex-1 text-center ${step === 1 ? 'text-emerald-700 border-b-2 border-emerald-600 pb-2' : 'text-gray-400'}`}>1. Základní údaje</span>
-            <span className={`flex-1 text-center ${step === 2 ? 'text-emerald-700 border-b-2 border-emerald-600 pb-2' : 'text-gray-400'}`}>2. Kontakt</span>
-            <span className={`flex-1 text-center ${step === 3 ? 'text-emerald-700 border-b-2 border-emerald-600 pb-2' : 'text-gray-400'}`}>3. Zdravotní</span>
-            <span className={`flex-1 text-center ${step === 4 ? 'text-emerald-700 border-b-2 border-emerald-600 pb-2' : 'text-gray-400'}`}>4. Stravování</span>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4 overflow-y-auto" role="dialog" aria-modal="true">
+      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
+        <div className="flex justify-between items-center mb-4 border-b pb-3">
+          <div>
+            <h3 className="text-xl font-bold text-emerald-900">Registrace na akci</h3>
+            <p className="text-sm text-gray-600">{eventName}</p>
           </div>
-        )}
+          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 font-bold text-xl">&times;</button>
+        </div>
 
-        {errorMsg && (
-          <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-sm rounded">
-            {errorMsg}
-          </div>
-        )}
-
-        {step === 1 && (
-          <div className="space-y-4 text-sm">
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="role-select">Role na akcích (US-F2.1)</label>
-              <select
-                id="role-select"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-              >
-                <option value="participant">Účastník (participant)</option>
-                <option value="group_leader">Vůdce družiny (group_leader - vyžaduje plnoletost)</option>
-              </select>
+        {successData ? (
+          <div className="text-center py-6 space-y-4">
+            <div className="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto text-2xl font-bold">✓</div>
+            <h4 className="text-2xl font-bold text-emerald-900">Registrace byla úspěšně vytvořena!</h4>
+            <p className="text-sm text-gray-600">Váš unikátní identifikační kód registrace (US-F3.1):</p>
+            <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-lg inline-block">
+              <span className="text-3xl font-extrabold text-emerald-950 font-mono tracking-widest">{successData.code}</span>
             </div>
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="first-name">Jméno *</label>
-              <input
-                id="first-name"
-                type="text"
-                required
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-              />
-            </div>
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="last-name">Příjmení *</label>
-              <input
-                id="last-name"
-                type="text"
-                required
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-              />
-            </div>
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="birth-date">Datum narození *</label>
-              <input
-                id="birth-date"
-                type="date"
-                required
-                value={birthDate}
-                onChange={(e) => setBirthDate(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-              />
-              <p className="text-xs text-gray-500 mt-1">Předvyplněno ze skautISu.</p>
-            </div>
-            <div className="flex justify-end pt-4">
+            {successData.status === 'awaiting_group' && (
+              <p className="text-xs text-amber-700 font-medium">Upozornění: Jste nezletilý bez zadaného kódu skupiny (awaiting_group).</p>
+            )}
+            <div className="pt-4 flex justify-center space-x-3">
               <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded font-semibold text-sm shadow transition"
+                onClick={() => {
+                  onSuccess();
+                  onClose();
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-6 py-2 rounded shadow transition text-sm"
               >
-                Pokračovat →
+                Zobrazit detail v profilu
               </button>
             </div>
           </div>
-        )}
+        ) : (
+          <form onSubmit={handleSubmit} className="space-y-6 text-sm">
+            {errorMsg && (
+              <div className="p-3 bg-red-100 text-red-700 rounded text-sm font-medium">
+                {errorMsg}
+              </div>
+            )}
 
-        {step === 2 && (
-          <div className="space-y-4 text-sm">
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="email-input">E-mail *</label>
-              <input
-                id="email-input"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-              />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block font-medium text-gray-700 mb-1">Role na akce *</label>
+                <select
+                  value={role}
+                  onChange={(e: any) => setRole(e.target.value)}
+                  className="w-full border border-gray-300 rounded p-2 bg-white"
+                >
+                  <option value="participant">Účastník (participant)</option>
+                  <option value="group_leader">Vůdce skupiny (group_leader)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-gray-700 mb-1">Kód skupiny (nepovinné)</label>
+                <input
+                  type="text"
+                  value={groupCode}
+                  onChange={(e) => setGroupCode(e.target.value)}
+                  placeholder="Např. GRP123"
+                  className="w-full border border-gray-300 rounded p-2"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="phone-input">Telefonní číslo</label>
-              <input
-                id="phone-input"
-                type="text"
-                placeholder="+420123456789"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-              />
-            </div>
-            <div className="flex justify-between pt-4">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="border border-gray-300 px-4 py-2 rounded text-gray-700 hover:bg-gray-50"
-              >
-                ← Zpět
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep(3)}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded font-semibold text-sm shadow transition"
-              >
-                Pokračovat →
-              </button>
-            </div>
-          </div>
-        )}
 
-        {step === 3 && (
-          <div className="space-y-4 text-sm">
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="conditions-input">Zdravotní omezení / potíže</label>
-              <textarea
-                id="conditions-input"
-                value={conditions}
-                onChange={(e) => setConditions(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-                placeholder="Např. astma, úraz kolena..."
-              />
+            {/* Základní údaje */}
+            <div className="border-t pt-4">
+              <h4 className="font-bold text-gray-900 mb-3">1. Základní údaje</h4>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Jméno *</label>
+                  <input
+                    type="text"
+                    required
+                    value={firstName}
+                    onChange={(e) => setFirstName(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Příjmení *</label>
+                  <input
+                    type="text"
+                    required
+                    value={lastName}
+                    onChange={(e) => setLastName(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Datum narození *</label>
+                  <input
+                    type="date"
+                    required
+                    max={new Date().toISOString().split('T')[0]}
+                    value={birthDate}
+                    onChange={(e) => setBirthDate(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="allergies-input">Alergie</label>
-              <textarea
-                id="allergies-input"
-                value={allergies}
-                onChange={(e) => setAllergies(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-                placeholder="Např. penicilin, včelí bodnutí, ořechy..."
-              />
-            </div>
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="medications-input">Pravidelně užívané léky</label>
-              <textarea
-                id="medications-input"
-                value={medications}
-                onChange={(e) => setMedications(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-                placeholder="Název léku a dávkování..."
-              />
-            </div>
-            <div className="flex justify-between pt-4">
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="border border-gray-300 px-4 py-2 rounded text-gray-700 hover:bg-gray-50"
-              >
-                ← Zpět
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep(4)}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded font-semibold text-sm shadow transition"
-              >
-                Pokračovat →
-              </button>
-            </div>
-          </div>
-        )}
 
-        {step === 4 && (
-          <form onSubmit={handleSubmit} className="space-y-4 text-sm">
-            <div>
-              <label className="block font-medium text-gray-700 mb-1" htmlFor="diet-input">Stravovací omezení / dieta</label>
-              <textarea
-                id="diet-input"
-                value={dietNotes}
-                onChange={(e) => setDietNotes(e.target.value)}
-                className="w-full border border-gray-300 rounded p-2"
-                placeholder="Např. vegetarián, bezlepková dieta, bez laktózy..."
-              />
+            {/* Kontaktní údaje */}
+            <div className="border-t pt-4">
+              <h4 className="font-bold text-gray-900 mb-3">2. Kontaktní údaje</h4>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">E-mail *</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Telefon</label>
+                  <input
+                    type="text"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+420..."
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+              </div>
             </div>
-            <div className="bg-emerald-50 border border-emerald-200 p-4 rounded text-xs text-emerald-900 space-y-1">
-              <p><strong>Shrnutí registrace:</strong></p>
-              <p>Jméno: {firstName} {lastName}</p>
-              <p>Role: {role}</p>
-              <p>E-mail: {email}</p>
+
+            {/* Zdravotní údaje */}
+            <div className="border-t pt-4">
+              <h4 className="font-bold text-gray-900 mb-3">3. Zdravotní údaje</h4>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Zdravotní omezení</label>
+                  <textarea
+                    value={conditions}
+                    onChange={(e) => setConditions(e.target.value)}
+                    placeholder="Např. astma..."
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Alergie</label>
+                  <textarea
+                    value={allergies}
+                    onChange={(e) => setAllergies(e.target.value)}
+                    placeholder="Např. penicilin..."
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Léky</label>
+                  <textarea
+                    value={medications}
+                    onChange={(e) => setMedications(e.target.value)}
+                    placeholder="Pravidelně užívané léky..."
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+              </div>
             </div>
-            <div className="flex justify-between pt-4">
+
+            {/* Stravovací údaje */}
+            <div className="border-t pt-4">
+              <h4 className="font-bold text-gray-900 mb-3">4. Stravovací údaje</h4>
+              <div>
+                <label className="block font-medium text-gray-700 mb-1">Dieta / stravovací omezení</label>
+                <input
+                  type="text"
+                  value={dietNotes}
+                  onChange={(e) => setDietNotes(e.target.value)}
+                  placeholder="Např. bezlepková dieta, vegetariánství..."
+                  className="w-full border border-gray-300 rounded p-2"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end space-x-3 pt-4 border-t">
               <button
                 type="button"
-                onClick={() => setStep(3)}
-                className="border border-gray-300 px-4 py-2 rounded text-gray-700 hover:bg-gray-50"
+                onClick={onClose}
+                className="px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
               >
-                ← Zpět
+                Zrušit
               </button>
               <button
                 type="submit"
-                disabled={submitting}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 rounded font-semibold text-sm shadow transition disabled:opacity-50"
+                disabled={loading}
+                className="px-6 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 font-semibold shadow disabled:opacity-50"
               >
-                {submitting ? 'Odesílám...' : 'Odeslat závaznou registraci'}
+                {loading ? 'Odesílám...' : 'Odeslat registraci'}
               </button>
             </div>
           </form>
-        )}
-
-        {step === 5 && successReg && (
-          <div className="text-center space-y-4 py-6">
-            <div className="w-16 h-16 bg-emerald-100 text-emerald-700 rounded-full flex items-center justify-center mx-auto text-3xl font-bold">
-              ✓
-            </div>
-            <h4 className="text-xl font-bold text-emerald-900">Registrace byla úspěšně vytvořena!</h4>
-            <p className="text-sm text-gray-600">
-              Váš unikátní identifikační kód registrace (US-F3.1):
-            </p>
-            <div className="inline-block bg-amber-100 border-2 border-dashed border-amber-400 text-amber-900 px-6 py-3 rounded-lg text-2xl font-mono font-bold tracking-widest shadow-inner">
-              {successReg.code}
-            </div>
-            <p className="text-xs text-gray-500">
-              Tento kód si prosím uschovejte pro identifikaci na akci.
-            </p>
-            <div className="pt-4">
-              <button
-                onClick={() => {
-                  onClose();
-                  onSuccess();
-                }}
-                className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-2 rounded font-semibold text-sm shadow transition"
-              >
-                Zavřít a přejít na detail
-              </button>
-            </div>
-          </div>
         )}
       </div>
     </div>

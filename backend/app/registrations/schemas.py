@@ -13,7 +13,7 @@ class BasicDataInput(BaseModel):
     @model_validator(mode="after")
     def validate_birth_date(self) -> BasicDataInput:
         if self.birthDate and self.birthDate > date.today():
-            raise ValueError("Birth date must be in the past")
+            raise ValueError("Datum narození musí být v minulosti (nemůže být v budoucnosti)")
         return self
 
 class ContactDataInput(BaseModel):
@@ -47,7 +47,7 @@ class BasicDataPatch(BaseModel):
     @model_validator(mode="after")
     def validate_birth_date(self) -> BasicDataPatch:
         if self.birthDate and self.birthDate > date.today():
-            raise ValueError("Birth date must be in the past")
+            raise ValueError("Datum narození musí být v minulosti (nemůže být v budoucnosti)")
         return self
 
 class ContactDataPatch(BaseModel):
