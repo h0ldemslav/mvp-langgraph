@@ -18,12 +18,14 @@ from config import Settings, build_gemini_llm, is_retryable_llm_error
 from graph import build_graph, create_sqlite_saver
 from models import BacklogPlan, FeatureSlice, GeneratedBacklogPlan, HumanDecision, QAReport, TaskItem
 from nodes.fullstack import fullstack_worker
+from nodes.qa import qa_reviewer
 from nodes.team_lead import load_backlog, save_backlog, team_lead_plan
 from run import INTERVENTION_CSV_HEADER, _invoke_timed, run_step_or_resume, save_run_metrics
 from state import create_initial_state
 from tools import (
     extract_openapi_excerpt,
     is_path_allowed,
+    load_slice_files,
     make_worker_tools,
     sanitize_allowed_paths,
     write_slice_file,
@@ -996,3 +998,68 @@ def test_worker_write_file_blocks_identical_rewrite_loop(temp_workspace: Setting
     assert first.startswith("OK:")
     assert second.startswith("NO-OP:")
     assert "repeat #1" in second
+
+
+def test_dependency_manifests_are_read_only_even_under_broad_allowed_paths(temp_workspace: Settings):
+    broad_allowed = ["backend/", "frontend/", "docker-compose.yml", "docs/"]
+    (temp_workspace.repo_root / "frontend/package-lock.json").write_text('{"lockfileVersion": 3}\n', encoding="utf-8")
+    (temp_workspace.repo_root / "backend/requirements.txt").write_text("fastapi>=0.115.0\n", encoding="utf-8")
+
+    tools = {t.name: t for t in make_worker_tools(broad_allowed, repo_root=temp_workspace.repo_root)}
+    for protected_manifest in (
+        "frontend/package.json",
+        "frontend/package-lock.json",
+        "backend/requirements.txt",
+    ):
+        assert tools["read_file"].invoke({"file_path": protected_manifest}).strip()
+        res = tools["write_file"].invoke({"file_path": protected_manifest, "content": "{}"})
+        assert "Permission denied" in res, f"Expected write block for {protected_manifest}, got: {res}"
+
+    # Regular source files under the same broad allowed_paths remain writable.
+    ok = tools["write_file"].invoke({"file_path": "frontend/src/App.tsx", "content": "export default function App() { return null; }\n"})
+    assert ok.startswith("OK:")
+
+
+def test_load_slice_files_fair_budget_prevents_frontend_starvation(temp_workspace: Settings):
+    (temp_workspace.repo_root / "backend/app/big").mkdir(parents=True, exist_ok=True)
+    (temp_workspace.repo_root / "backend/app/big/huge.py").write_text("X = 'a' * 1000\n" + ("# pad\n" * 1500), encoding="utf-8")
+    (temp_workspace.repo_root / "backend/.gitignore").write_text("*.pyc\n", encoding="utf-8")
+    (temp_workspace.repo_root / "frontend/package-lock.json").write_text("{" + ("\"a\":1," * 2000) + "}", encoding="utf-8")
+    (temp_workspace.repo_root / "frontend/src").mkdir(parents=True, exist_ok=True)
+    (temp_workspace.repo_root / "frontend/src/App.tsx").write_text("export const App = () => null;\n", encoding="utf-8")
+
+    loaded = load_slice_files(
+        ["backend/", "frontend/"],
+        repo_root=temp_workspace.repo_root,
+        max_chars=9000,
+    )
+    assert "frontend/src/App.tsx" in loaded
+    assert "backend/.gitignore" not in loaded
+    assert "frontend/package-lock.json" not in loaded
+
+
+def test_prompts_enforce_no_new_dependencies_rule(temp_workspace: Settings):
+    slices = _sample_three_slices()
+    worker_llm = MockToolCallingChatModel(responder=lambda msgs, n: "Done.")
+    state = create_initial_state()
+    state["backlog"] = slices
+    state["current_slice_id"] = "slice-1"
+    fullstack_worker(state, settings=temp_workspace, llm=worker_llm)
+    worker_prompt = "\n".join(str(m.content) for m in worker_llm.prompts[0])
+    assert "frontend/package.json" in worker_prompt
+    assert "react-router-dom" in worker_prompt
+
+    captured_qa_prompts: list[str] = []
+
+    class DummyQALLM:
+        def with_structured_output(self, schema, include_raw=False):
+            def _invoke(prompt):
+                captured_qa_prompts.append(str(prompt))
+                report = QAReport(cycle=1, passed=True, summary="ok", issues=[], security_findings=[], fix_instructions=[])
+                return {"parsed": report, "raw": AIMessage(content="ok")} if include_raw else report
+
+            return RunnableLambda(_invoke)
+
+    state["qa_handoff_context"] = "Tests passed: True"
+    qa_reviewer(state, settings=temp_workspace, llm=DummyQALLM())
+    assert "NEVER instruct the developer to modify those files or add new third-party dependencies" in captured_qa_prompts[0]

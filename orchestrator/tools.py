@@ -9,7 +9,8 @@ from langchain_core.tools import BaseTool, tool
 
 from config import REPO_ROOT
 
-IGNORED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"})
+IGNORED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", "dist"})
+SKIPPED_CONTEXT_FILES = frozenset({"package-lock.json", ".gitignore"})
 SENSITIVE_READ_SEGMENTS = frozenset(
     {".git", ".venv", "node_modules", "__pycache__", "orchestrator",}
 )
@@ -26,7 +27,15 @@ FORBIDDEN_WRITE_SEGMENTS = frozenset(
     }
 )
 FORBIDDEN_WRITE_FILES = frozenset(
-    {"backlog.json", "checkpoints.db", "checkpoints.db-wal", "checkpoints.db-shm"}
+    {
+        "backlog.json",
+        "checkpoints.db",
+        "checkpoints.db-wal",
+        "checkpoints.db-shm",
+        "frontend/package.json",
+        "frontend/package-lock.json",
+        "backend/requirements.txt",
+    }
 )
 WORKER_WRITE_ROOT_DIRS = frozenset({"backend", "frontend", "docs"})
 WORKER_WRITE_ROOT_FILES = frozenset({"docker-compose.yml", "docker-compose.yaml"})
@@ -295,50 +304,97 @@ def make_worker_tools(
     return [read_file, list_directory, write_file]
 
 
+def _context_file_sort_key(rel: Path) -> tuple[int, str]:
+    """Prioritize application source and tests over migrations/config when building LLM context."""
+    posix = rel.as_posix()
+    if "/app/" in f"/{posix}" or "/src/" in f"/{posix}":
+        priority = 0
+    elif "/tests/" in f"/{posix}":
+        priority = 1
+    elif rel.name in {"package.json", "requirements.txt", "docker-compose.yml"}:
+        priority = 2
+    elif "alembic" in rel.parts:
+        priority = 4
+    else:
+        priority = 3
+    return (priority, posix)
+
+
+def _collect_entry_files(entry: str, root: Path) -> list[tuple[str, str]]:
+    resolved_entry, _ = _validate_relative_path(entry, root, allow_env_example=False)
+    if resolved_entry is None or not resolved_entry.exists():
+        return []
+
+    candidates = (
+        [resolved_entry]
+        if resolved_entry.is_file()
+        else sorted(
+            (p for p in resolved_entry.rglob("*") if p.is_file()),
+            key=lambda p: _context_file_sort_key(p.relative_to(root)),
+        )
+    )
+    items: list[tuple[str, str]] = []
+    for file_path in candidates:
+        rel = file_path.relative_to(root)
+        if rel.name in SKIPPED_CONTEXT_FILES or any(
+            part in IGNORED_DIRS
+            or part in FORBIDDEN_WRITE_SEGMENTS
+            or _is_env_secret(part, allow_example=False)
+            for part in rel.parts
+        ):
+            continue
+        try:
+            items.append((rel.as_posix(), file_path.read_text(encoding="utf-8")))
+        except Exception:
+            continue
+    return items
+
+
 def load_slice_files(
     allowed_paths: list[str],
     repo_root: Path | None = None,
-    max_chars: int = 24000,
+    max_chars: int = 60000,
 ) -> dict[str, str]:
-    """Read existing files strictly inside allowed_paths up to a total character budget."""
+    """Read existing files inside allowed_paths fairly across entries up to max_chars."""
     root = (repo_root or REPO_ROOT).resolve()
+    if not allowed_paths or max_chars <= 0:
+        return {}
+
+    per_entry_items = [_collect_entry_files(entry, root) for entry in allowed_paths]
+    non_empty = [items for items in per_entry_items if items]
+    if not non_empty:
+        return {}
+
     collected: dict[str, str] = {}
     used_chars = 0
+    per_entry_cap = max(4000, max_chars // len(non_empty))
+    leftovers: list[tuple[str, str]] = []
 
-    for entry in allowed_paths:
-        resolved_entry, _ = _validate_relative_path(entry, root, allow_env_example=False)
-        if resolved_entry is None or not resolved_entry.exists():
-            continue
-
-        candidates = (
-            [resolved_entry]
-            if resolved_entry.is_file()
-            else sorted(p for p in resolved_entry.rglob("*") if p.is_file())
-        )
-        for file_path in candidates:
-            rel = file_path.relative_to(root)
-            if any(
-                part in IGNORED_DIRS
-                or part in FORBIDDEN_WRITE_SEGMENTS
-                or _is_env_secret(part, allow_example=False)
-                for part in rel.parts
-            ):
-                continue
-            rel_str = rel.as_posix()
+    # Pass 1: give each allowed_paths root a fair share so large backend/ dirs don't starve frontend/.
+    for items in non_empty:
+        entry_used = 0
+        for idx, (rel_str, text) in enumerate(items):
             if rel_str in collected:
                 continue
-            try:
-                text = file_path.read_text(encoding="utf-8")
-            except Exception:
-                continue
-            if used_chars + len(text) > max_chars:
-                remaining = max(0, max_chars - used_chars)
-                if remaining > 200:
-                    collected[rel_str] = text[:remaining] + "\n... [truncated]"
-                    used_chars = max_chars
+            if used_chars + len(text) > max_chars or entry_used + len(text) > per_entry_cap:
+                leftovers.extend(items[idx:])
                 break
             collected[rel_str] = text
             used_chars += len(text)
+            entry_used += len(text)
+
+    # Pass 2: fill any remaining global budget with leftover files.
+    for rel_str, text in leftovers:
+        if rel_str in collected:
+            continue
+        if used_chars + len(text) > max_chars:
+            remaining = max(0, max_chars - used_chars)
+            if remaining > 200:
+                collected[rel_str] = text[:remaining] + "\n... [truncated]"
+                used_chars = max_chars
+            break
+        collected[rel_str] = text
+        used_chars += len(text)
 
     return collected
 
