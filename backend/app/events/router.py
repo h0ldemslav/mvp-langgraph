@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import os
+import uuid
 from datetime import datetime
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, status, Query
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, model_validator
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db, UserDB, EventDB
 from app.core.auth import get_current_user
 from app.auth.router import is_user_admin
-import uuid
 
 router = APIRouter(tags=["events"])
 
@@ -43,8 +43,26 @@ class EventInput(BaseModel):
     programSelectionClosesAt: Optional[datetime] = None
     capacity: Optional[int] = Field(None, ge=1)
     maxGroupSize: Optional[int] = Field(None, ge=1)
-    organizerUserIds: List[str] = []
+    organizerUserIds: List[str] = Field(..., min_length=1)
     openRoles: List[str] = ["participant", "group_leader"]
+
+    @model_validator(mode="after")
+    def validate_dates_and_organizers(self) -> EventInput:
+        if self.startDate > self.endDate:
+            raise ValueError("startDate must be <= endDate")
+        if self.registrationOpensAt >= self.registrationClosesAt:
+            raise ValueError("registrationOpensAt must be < registrationClosesAt")
+        if self.programSelectionOpensAt and self.programSelectionClosesAt:
+            if self.programSelectionOpensAt >= self.programSelectionClosesAt:
+                raise ValueError("programSelectionOpensAt must be < programSelectionClosesAt")
+        
+        # Validate organizerUserIds are valid UUIDs
+        for org_id in self.organizerUserIds:
+            try:
+                uuid.UUID(org_id)
+            except ValueError:
+                raise ValueError(f"Invalid UUID in organizerUserIds: {org_id}")
+        return self
 
 class EventPatch(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=255)
@@ -57,8 +75,20 @@ class EventPatch(BaseModel):
     programSelectionClosesAt: Optional[datetime] = None
     capacity: Optional[int] = Field(None, ge=1)
     maxGroupSize: Optional[int] = Field(None, ge=1)
-    organizerUserIds: Optional[List[str]] = None
+    organizerUserIds: Optional[List[str]] = Field(None, min_length=1)
     openRoles: Optional[List[str]] = None
+
+    @model_validator(mode="after")
+    def validate_organizer_uuids(self) -> EventPatch:
+        if self.organizerUserIds is not None:
+            if len(self.organizerUserIds) == 0:
+                raise ValueError("organizerUserIds cannot be empty")
+            for org_id in self.organizerUserIds:
+                try:
+                    uuid.UUID(org_id)
+                except ValueError:
+                    raise ValueError(f"Invalid UUID in organizerUserIds: {org_id}")
+        return self
 
 def event_to_dict(e: EventDB) -> dict:
     return {
@@ -156,6 +186,17 @@ def patch_event(
     if payload.organizerUserIds is not None and not current_user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only admins can change organizers")
     
+    # Combined values check for date validation on patch
+    new_start = payload.startDate if payload.startDate is not None else event.start_date
+    new_end = payload.endDate if payload.endDate is not None else event.end_date
+    if new_start > new_end:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="startDate must be <= endDate")
+
+    new_reg_opens = payload.registrationOpensAt if payload.registrationOpensAt is not None else event.registration_starts_at
+    new_reg_closes = payload.registrationClosesAt if payload.registrationClosesAt is not None else event.registration_ends_at
+    if new_reg_opens >= new_reg_closes:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="registrationOpensAt must be < registrationClosesAt")
+
     if payload.name is not None: event.name = payload.name
     if payload.description is not None: event.description = payload.description
     if payload.startDate is not None: event.start_date = payload.startDate

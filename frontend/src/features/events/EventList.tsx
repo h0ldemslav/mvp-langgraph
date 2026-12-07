@@ -14,6 +14,7 @@ export function EventList() {
   const [newEndDate, setNewEndDate] = useState('2025-06-05T17:00');
   const [newRegOpens, setNewRegOpens] = useState('2025-01-01T00:00');
   const [newRegCloses, setNewRegCloses] = useState('2025-05-31T23:59');
+  const [formError, setFormError] = useState<string | null>(null);
   const { user } = useAuth();
 
   const fetchEvents = () => {
@@ -36,24 +37,42 @@ export function EventList() {
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError(null);
+
+    const start = new Date(newStartDate);
+    const end = new Date(newEndDate);
+    const regOpens = new Date(newRegOpens);
+    const regCloses = new Date(newRegCloses);
+
+    if (start > end) {
+      setFormError('Začátek akce (startDate) musí být dříve nebo ve stejný čas jako konec akce.');
+      return;
+    }
+    if (regOpens >= regCloses) {
+      setFormError('Začátek registrace (registrationOpensAt) musí být dříve než konec registrace.');
+      return;
+    }
+
     try {
       await createEvent({
         name: newName,
         description: newDesc,
-        startDate: new Date(newStartDate).toISOString(),
-        endDate: new Date(newEndDate).toISOString(),
-        registrationOpensAt: new Date(newRegOpens).toISOString(),
-        registrationClosesAt: new Date(newRegCloses).toISOString(),
+        startDate: start.toISOString(),
+        endDate: end.toISOString(),
+        registrationOpensAt: regOpens.toISOString(),
+        registrationClosesAt: regCloses.toISOString(),
         capacity: newCapacity ? parseInt(newCapacity, 10) : null,
         maxGroupSize: 15,
+        organizerUserIds: user ? [user.id] : ["11111111-1111-4111-8111-111111111111"],
         openRoles: ['participant', 'group_leader'],
       });
       setShowCreateModal(false);
       setNewName('');
       setNewDesc('');
+      setFormError(null);
       fetchEvents();
     } catch (err: any) {
-      alert(err.message || 'Chyba při zakládání akce');
+      setFormError(err.message || 'Chyba při zakládání akce');
     }
   };
 
@@ -123,6 +142,11 @@ export function EventList() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4" role="dialog" aria-modal="true">
           <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6">
             <h3 className="text-xl font-bold text-gray-900 mb-4">Založit novou akci (US-F8.1)</h3>
+            {formError && (
+              <div className="mb-4 p-2 bg-red-100 text-red-700 text-sm rounded">
+                {formError}
+              </div>
+            )}
             <form onSubmit={handleCreate} className="space-y-4 text-sm">
               <div>
                 <label className="block font-medium text-gray-700 mb-1">Název akce</label>
