@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import os
 from contextlib import asynccontextmanager
+import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,11 +14,35 @@ from app.auth.router import router as auth_router
 from app.events.router import router as events_router
 from app.testing.router import router as testing_router
 from app.core.error_handlers import problem_exception_handler, validation_exception_handler
-from app.core.database import Base, engine
+from app.core.database import Base, engine, SessionLocal, EventDB
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     Base.metadata.create_all(bind=engine)
+    # Automatically seed default event (11111111-1111-4111-8111-111111111111) on startup if not present
+    db = SessionLocal()
+    try:
+        def_id = uuid.UUID("11111111-1111-4111-8111-111111111111")
+        existing = db.query(EventDB).filter(EventDB.id == def_id).first()
+        if not existing:
+            default_event = EventDB(
+                id=def_id,
+                name="Výchozí akce",
+                description="Výchozí celostátní skautská akce pro testování a ověření systému.",
+                start_date=datetime(2025, 6, 1, 9, 0, 0),
+                end_date=datetime(2025, 6, 5, 17, 0, 0),
+                registration_starts_at=datetime(2025, 1, 1, 0, 0, 0),
+                registration_ends_at=datetime(2025, 5, 31, 23, 59, 59),
+                max_capacity=100,
+                max_group_size=15,
+                allowed_roles="participant,group_leader,organizer",
+            )
+            db.add(default_event)
+            db.commit()
+    except Exception:
+        db.rollback()
+    finally:
+        db.close()
     yield
 
 app = FastAPI(

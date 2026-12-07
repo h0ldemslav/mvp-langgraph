@@ -1,12 +1,23 @@
 import { useState, useEffect } from 'react';
-import { getEvents, EventItem } from '../../api/events';
+import { getEvents, createEvent, EventItem } from '../../api/events';
+import { useAuth } from '../../features/auth/AuthContext';
 
 export function EventList() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newDesc, setNewDesc] = useState('');
+  const [newCapacity, setNewCapacity] = useState('100');
+  const [newStartDate, setNewStartDate] = useState('2025-06-01T09:00');
+  const [newEndDate, setNewEndDate] = useState('2025-06-05T17:00');
+  const [newRegOpens, setNewRegOpens] = useState('2025-01-01T00:00');
+  const [newRegCloses, setNewRegCloses] = useState('2025-05-31T23:59');
+  const { user } = useAuth();
 
-  useEffect(() => {
+  const fetchEvents = () => {
+    setLoading(true);
     getEvents()
       .then((res) => {
         setEvents(res.items);
@@ -17,7 +28,34 @@ export function EventList() {
       .finally(() => {
         setLoading(false);
       });
+  };
+
+  useEffect(() => {
+    fetchEvents();
   }, []);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await createEvent({
+        name: newName,
+        description: newDesc,
+        startDate: new Date(newStartDate).toISOString(),
+        endDate: new Date(newEndDate).toISOString(),
+        registrationOpensAt: new Date(newRegOpens).toISOString(),
+        registrationClosesAt: new Date(newRegCloses).toISOString(),
+        capacity: newCapacity ? parseInt(newCapacity, 10) : null,
+        maxGroupSize: 15,
+        openRoles: ['participant', 'group_leader'],
+      });
+      setShowCreateModal(false);
+      setNewName('');
+      setNewDesc('');
+      fetchEvents();
+    } catch (err: any) {
+      alert(err.message || 'Chyba při zakládání akce');
+    }
+  };
 
   if (loading) {
     return <div className="p-8 text-center text-gray-600">Načítám akce...</div>;
@@ -27,6 +65,8 @@ export function EventList() {
     return <div className="p-8 text-center text-red-600">{error}</div>;
   }
 
+  const isAdmin = user && user.roles.includes('admin');
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
       <div className="mb-6 flex justify-between items-center">
@@ -34,6 +74,14 @@ export function EventList() {
           <h2 className="text-2xl font-bold text-gray-900">Nadcházející skautské akce</h2>
           <p className="text-sm text-gray-600">Vyberte si akci a přihlaste sebe nebo svou družinu.</p>
         </div>
+        {isAdmin && (
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded text-sm font-semibold shadow transition"
+          >
+            + Založit novou akci (Admin)
+          </button>
+        )}
       </div>
 
       {events.length === 0 ? (
@@ -50,7 +98,9 @@ export function EventList() {
                 <div className="text-xs text-gray-500 space-y-1">
                   <p><strong>Začátek:</strong> {new Date(ev.startDate).toLocaleDateString('cs-CZ')}</p>
                   <p><strong>Konec:</strong> {new Date(ev.endDate).toLocaleDateString('cs-CZ')}</p>
-                  <p><strong>Kapacita:</strong> {ev.maxCapacity || 'Neomezeno'}</p>
+                  <p><strong>Kapacita:</strong> {ev.capacity !== undefined && ev.capacity !== null ? ev.capacity : 'Neomezeno'}</p>
+                  <p><strong>Registrace od:</strong> {new Date(ev.registrationOpensAt).toLocaleDateString('cs-CZ')}</p>
+                  <p><strong>Registrace do:</strong> {new Date(ev.registrationClosesAt).toLocaleDateString('cs-CZ')}</p>
                 </div>
               </div>
               <div className="bg-gray-50 px-6 py-4 border-t border-gray-100 flex justify-between items-center">
@@ -66,6 +116,100 @@ export function EventList() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4" role="dialog" aria-modal="true">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full p-6">
+            <h3 className="text-xl font-bold text-gray-900 mb-4">Založit novou akci (US-F8.1)</h3>
+            <form onSubmit={handleCreate} className="space-y-4 text-sm">
+              <div>
+                <label className="block font-medium text-gray-700 mb-1">Název akce</label>
+                <input
+                  type="text"
+                  required
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  className="w-full border border-gray-300 rounded p-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-gray-700 mb-1">Popis</label>
+                <textarea
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  className="w-full border border-gray-300 rounded p-2"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Kapacita</label>
+                  <input
+                    type="number"
+                    value={newCapacity}
+                    onChange={(e) => setNewCapacity(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Začátek akce</label>
+                  <input
+                    type="datetime-local"
+                    value={newStartDate}
+                    onChange={(e) => setNewStartDate(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Konec akce</label>
+                  <input
+                    type="datetime-local"
+                    value={newEndDate}
+                    onChange={(e) => setNewEndDate(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Registrace od</label>
+                  <input
+                    type="datetime-local"
+                    value={newRegOpens}
+                    onChange={(e) => setNewRegOpens(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Registrace do</label>
+                  <input
+                    type="datetime-local"
+                    value={newRegCloses}
+                    onChange={(e) => setNewRegCloses(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end space-x-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-50"
+                >
+                  Zrušit
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700"
+                >
+                  Založit akci
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

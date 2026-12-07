@@ -4,7 +4,7 @@ import uuid
 import os
 from datetime import datetime
 from fastapi import APIRouter, HTTPException, status, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy.orm import Session
 from app.core.database import get_db, UserDB, EventDB, Base, engine
 from app.core.auth import create_access_token
@@ -15,7 +15,9 @@ class LoginAsRequest(BaseModel):
     email: str
 
 class BulkUsersRequest(BaseModel):
-    count: int
+    count: int = Field(..., ge=1)
+    eventId: str | None = None
+    registered: bool | None = False
 
 @router.post("/test/reset", status_code=status.HTTP_200_OK)
 def reset_db(db: Session = Depends(get_db)):
@@ -24,18 +26,20 @@ def reset_db(db: Session = Depends(get_db)):
     
     Base.metadata.create_all(bind=engine)
     
-    # Clear tables
     db.query(EventDB).delete()
     db.query(UserDB).delete()
     
-    # Seed default event
     default_event = EventDB(
         id=uuid.UUID("11111111-1111-4111-8111-111111111111"),
         name="Výchozí akce",
-        start_date=datetime(2025, 1, 1),
-        end_date=datetime(2025, 1, 2),
-        registration_starts_at=datetime(2024, 1, 1),
-        registration_ends_at=datetime(2024, 12, 31),
+        description="Výchozí celostátní skautská akce pro testování a ověření systému.",
+        start_date=datetime(2025, 6, 1, 9, 0, 0),
+        end_date=datetime(2025, 6, 5, 17, 0, 0),
+        registration_starts_at=datetime(2025, 1, 1, 0, 0, 0),
+        registration_ends_at=datetime(2025, 5, 31, 23, 59, 59),
+        max_capacity=100,
+        max_group_size=15,
+        allowed_roles="participant,group_leader,organizer",
     )
     db.add(default_event)
     db.commit()
@@ -78,18 +82,28 @@ def bulk_users(payload: BulkUsersRequest, db: Session = Depends(get_db)):
     if os.getenv("APP_ENV") != "test":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
     
-    created_users = []
+    created_items = []
     for i in range(payload.count):
+        uid = uuid.uuid4()
         user = UserDB(
-            id=uuid.uuid4(),
+            id=uid,
             person_id=str(uuid.uuid4()),
-            first_name=f"User{i}",
+            first_name=f"BulkUser{i}",
             last_name="Test",
-            email=f"user{i}@example.com",
+            email=f"bulkuser{i}@example.com",
             is_admin=False,
         )
         db.add(user)
-        created_users.append(user)
+        db.commit()
+        db.refresh(user)
+        
+        token = create_access_token(user_id=str(user.id), email=user.email)
+        
+        created_items.append({
+            "userId": str(user.id),
+            "registrationId": None,
+            "email": user.email,
+            "token": token,
+        })
     
-    db.commit()
-    return {"count": len(created_users)}
+    return {"items": created_items}
