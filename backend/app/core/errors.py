@@ -10,7 +10,6 @@ class ErrorCode(str, Enum):
     UNAUTHENTICATED = "UNAUTHENTICATED"
     FORBIDDEN = "FORBIDDEN"
     NOT_FOUND = "NOT_FOUND"
-    CONFLICT = "CONFLICT"
     REGISTRATION_CLOSED = "REGISTRATION_CLOSED"
     ROLE_NOT_OPEN = "ROLE_NOT_OPEN"
     ALREADY_REGISTERED = "ALREADY_REGISTERED"
@@ -18,6 +17,9 @@ class ErrorCode(str, Enum):
     GROUP_CODE_INVALID = "GROUP_CODE_INVALID"
     GROUP_FULL = "GROUP_FULL"
     EVENT_FULL = "EVENT_FULL"
+    ALREADY_IN_GROUP = "ALREADY_IN_GROUP"
+    ALREADY_HAS_GROUP = "ALREADY_HAS_GROUP"
+    LEADER_HAS_MEMBERS = "LEADER_HAS_MEMBERS"
     REGISTRATION_NOT_COMPLETED = "REGISTRATION_NOT_COMPLETED"
     PROGRAM_SELECTION_CLOSED = "PROGRAM_SELECTION_CLOSED"
     PROGRAM_NOT_AVAILABLE_FOR_ROLE = "PROGRAM_NOT_AVAILABLE_FOR_ROLE"
@@ -36,3 +38,5 @@ class ProblemDetails(BaseModel):
     instance: Optional[str] = None
     code: ErrorCode
     errors: Optional[list[dict[str, Any]]] = None
+    existingRegistrationId: Optional[str] = None
+    conflictingProgramId: Optional[str] = None

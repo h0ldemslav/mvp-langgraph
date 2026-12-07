@@ -1,12 +1,17 @@
 import { useState, useEffect } from 'react';
 import { getEvents, createEvent, EventItem } from '../../api/events';
 import { useAuth } from '../../features/auth/AuthContext';
+import { RegistrationModal } from '../../features/registrations/RegistrationModal';
+import { RegistrationDetailView } from '../../features/registrations/RegistrationDetailView';
 
 export function EventList() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [selectedEventForReg, setSelectedEventForReg] = useState<EventItem | null>(null);
+  const [selectedEventForDetail, setSelectedEventForDetail] = useState<EventItem | null>(null);
+
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newCapacity, setNewCapacity] = useState('100');
@@ -86,6 +91,38 @@ export function EventList() {
 
   const isAdmin = user && user.roles.includes('admin');
 
+  if (selectedEventForDetail) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 py-8">
+        <button
+          onClick={() => setSelectedEventForDetail(null)}
+          className="mb-4 text-emerald-700 hover:text-emerald-900 font-semibold text-sm flex items-center"
+        >
+          ← Zpět na seznam akcí
+        </button>
+        <div className="mb-6 bg-white p-6 rounded-lg shadow-sm border border-gray-200">
+          <h2 className="text-2xl font-bold text-emerald-900 mb-2">{selectedEventForDetail.name}</h2>
+          <p className="text-sm text-gray-600 mb-4">{selectedEventForDetail.description}</p>
+          <div className="flex gap-4">
+            <button
+              onClick={() => {
+                if (!user) {
+                  alert('Pro registraci se musíte nejprve přihlásit.');
+                  return;
+                }
+                setSelectedEventForReg(selectedEventForDetail);
+              }}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded text-sm shadow transition"
+            >
+              Registrovat se na akci (US-F2.1)
+            </button>
+          </div>
+        </div>
+        <RegistrationDetailView />
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
       <div className="mb-6 flex justify-between items-center">
@@ -126,16 +163,42 @@ export function EventList() {
                 <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full">
                   Registrace otevřena
                 </span>
-                <button
-                  onClick={() => alert(`Detail akce: ${ev.name}`)}
-                  className="text-emerald-700 hover:text-emerald-900 font-medium text-sm"
-                >
-                  Detail akce →
-                </button>
+                <div className="flex space-x-2">
+                  <button
+                    onClick={() => setSelectedEventForDetail(ev)}
+                    className="text-emerald-700 hover:text-emerald-900 font-medium text-sm"
+                  >
+                    Detail akce →
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (!user) {
+                        alert('Pro registraci se musíte nejprve přihlásit.');
+                        return;
+                      }
+                      setSelectedEventForReg(ev);
+                    }}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded text-xs font-semibold shadow transition"
+                  >
+                    Registrovat
+                  </button>
+                </div>
               </div>
             </div>
           ))}
         </div>
+      )}
+
+      {selectedEventForReg && (
+        <RegistrationModal
+          eventId={selectedEventForReg.id}
+          eventName={selectedEventForReg.name}
+          isOpen={true}
+          onClose={() => setSelectedEventForReg(null)}
+          onSuccess={() => {
+            setSelectedEventForDetail(selectedEventForReg);
+          }}
+        />
       )}
 
       {showCreateModal && (

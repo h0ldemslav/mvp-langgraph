@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth.router import router as auth_router
 from app.events.router import router as events_router
+from app.registrations.router import router as registrations_router
 from app.testing.router import router as testing_router
 from app.core.error_handlers import problem_exception_handler, validation_exception_handler
 from app.core.database import Base, engine, SessionLocal, EventDB
@@ -31,8 +32,8 @@ async def lifespan(app: FastAPI):
                 description="Výchozí celostátní skautská akce pro testování a ověření systému.",
                 start_date=datetime(2025, 6, 1, 9, 0, 0),
                 end_date=datetime(2025, 6, 5, 17, 0, 0),
-                registration_starts_at=datetime(2025, 1, 1, 0, 0, 0),
-                registration_ends_at=datetime(2025, 5, 31, 23, 59, 59),
+                registration_starts_at=datetime(2020, 1, 1, 0, 0, 0),
+                registration_ends_at=datetime(2035, 12, 31, 23, 59, 59),
                 max_capacity=100,
                 max_group_size=15,
                 allowed_roles="participant,group_leader,organizer",
@@ -74,6 +75,7 @@ def health_check() -> dict[str, str]:
 
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(events_router)
+api_v1_router.include_router(registrations_router)
 api_v1_router.include_router(testing_router)
 
 app.include_router(api_v1_router)

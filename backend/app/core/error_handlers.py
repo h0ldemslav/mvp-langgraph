@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import Request, status, HTTPException
+from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -19,7 +19,7 @@ async def problem_exception_handler(request: Request, exc: StarletteHTTPExceptio
     elif status_code == 404:
         code = ErrorCode.NOT_FOUND
     elif status_code == 409:
-        code = ErrorCode.CONFLICT
+        code = ErrorCode.VALIDATION_ERROR
     elif status_code == 422:
         code = ErrorCode.VALIDATION_ERROR
 

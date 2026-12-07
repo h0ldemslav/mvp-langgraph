@@ -4,7 +4,7 @@
       "slice_id": "slice-1-foundation-auth-events",
       "name": "Základ systému, simulace skautIS přihlášení, správa akcí a testovací podpora",
       "priority": 1,
-      "status": "in_progress",
+      "status": "done",
       "tasks": [
         {
           "id": "T1.1",
@@ -90,7 +90,7 @@
       "slice_id": "slice-2-individual-registrations-and-codes",
       "name": "Registrace jednotlivce na akci, generování kódu a editace údajů",
       "priority": 2,
-      "status": "pending",
+      "status": "in_progress",
       "tasks": [
         {
           "id": "T2.1",
