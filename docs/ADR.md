@@ -11,3 +11,7 @@
 ## 3. RBAC a bezpečnostní kontroly
 - **Rozhodnutí:** Všechny kontroly oprávnění (např. admin akce, editace událostí) probíhají striktně na serveru v FastAPI závislostech (`get_current_user`, ověření `is_admin`).
 - **Odůvodnění:** Ochrana před obcházením bezpečnostních pravidel na klientské straně.
+
+## 4. Ochrana nezletilých a správa skupin (Slice 3)
+- **Rozhodnutí:** Věk účastníka se vypočítává přesně z data narození vůči datu začátku akce (`startDate`). Nezletilý účastník se může registrovat bez kódu skupiny do stavu `awaiting_group` s blokujícím důvodem `MINOR_REQUIRES_GROUP`.
+- **Odůvodnění:** Splňuje skautská bezpečnostní pravidla (US-F5), která vyžadují, aby nezletilí byli v oddíle/skupině s plnoletým vedoucím. Vedoucí skupiny musí být plnoletý (`LEADER_MUST_BE_ADULT`) a kód skupiny se generuje ve formátu `^[A-HJKMNP-Z2-9]{6}$`.

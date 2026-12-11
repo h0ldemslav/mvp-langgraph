@@ -4,6 +4,8 @@ import { Navbar } from './components/Navbar';
 import { LoginModal } from './features/auth/LoginModal';
 import { EventList } from './features/events/EventList';
 import { UserProfileView } from './components/UserProfileView';
+import { GroupManagementView } from './features/registrations/GroupManagementView';
+import { RegistrationDetailView } from './features/registrations/RegistrationDetailView';
 
 function ProtectedRoute({ children, onRequireLogin }: { children: React.ReactNode; onRequireLogin: () => void }) {
   const { user, loading } = useAuth();
@@ -29,13 +31,29 @@ function ProtectedRoute({ children, onRequireLogin }: { children: React.ReactNod
 
 function MainContent() {
   const [isLoginOpen, setIsLoginOpen] = useState(false);
-  const [view, setView] = useState<'events' | 'profile'>('events');
+  const [view, setView] = useState<'events' | 'profile' | 'groups' | 'my-registration'>('events');
 
   return (
     <div className="min-h-screen flex flex-col bg-gray-50 text-gray-900">
       <Navbar onOpenLogin={() => setIsLoginOpen(true)} onViewChange={setView} currentView={view} />
-      <main className="flex-1">
+      <div className="bg-emerald-900 text-emerald-100 px-4 py-2 text-xs flex justify-center space-x-6">
+        <button onClick={() => setView('events')} className={`hover:underline ${view === 'events' ? 'font-bold underline' : ''}`}>Seznam akcí</button>
+        <button onClick={() => setView('my-registration')} className={`hover:underline ${view === 'my-registration' ? 'font-bold underline' : ''}`}>Moje registrace</button>
+        <button onClick={() => setView('groups')} className={`hover:underline ${view === 'groups' ? 'font-bold underline' : ''}`}>Oddíly a skupiny (US-F4)</button>
+        <button onClick={() => setView('profile')} className={`hover:underline ${view === 'profile' ? 'font-bold underline' : ''}`}>Můj profil</button>
+      </div>
+      <main className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
         {view === 'events' && <EventList />}
+        {view === 'my-registration' && (
+          <ProtectedRoute onRequireLogin={() => setIsLoginOpen(true)}>
+            <RegistrationDetailView />
+          </ProtectedRoute>
+        )}
+        {view === 'groups' && (
+          <ProtectedRoute onRequireLogin={() => setIsLoginOpen(true)}>
+            <GroupManagementView />
+          </ProtectedRoute>
+        )}
         {view === 'profile' && (
           <ProtectedRoute onRequireLogin={() => setIsLoginOpen(true)}>
             <UserProfileView />

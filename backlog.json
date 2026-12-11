@@ -90,7 +90,7 @@
       "slice_id": "slice-2-individual-registrations-and-codes",
       "name": "Registrace jednotlivce na akci, generování kódu a editace údajů",
       "priority": 2,
-      "status": "in_progress",
+      "status": "done",
       "tasks": [
         {
           "id": "T2.1",
@@ -149,13 +149,13 @@
         "/events/{eventId}/registrations",
         "/events/{eventId}/registrations/me"
       ],
-      "human_notes": "Vertikála zajišťuje přihlášení účastníka na akci, ochranu před duplicitami, validaci všech 4 kategorií údajů a generování unikátního identifikačního kódu."
+      "human_notes": null
     },
     {
       "slice_id": "slice-3-groups-and-minors-protection",
       "name": "Skupiny, správa členů a pravidla ochrany nezletilých",
       "priority": 3,
-      "status": "pending",
+      "status": "in_progress",
       "tasks": [
         {
           "id": "T3.1",
@@ -392,5 +392,10 @@
       "human_notes": "Tento slice uzavírá MVP: implementuje kompletní matici RBAC ochrany osobních údajů (F6), správu akce a účastníků (F8), CSV exporty a auditní trail (F9)."
     }
   ],
-  "manual_override_notes": []
+  "manual_override_notes": [
+    {
+      "slice_id": "slice-2-individual-registrations-and-codes",
+      "notes": "Manual override without notes."
+    }
+  ]
 }

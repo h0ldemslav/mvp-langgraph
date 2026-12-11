@@ -13,6 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.auth.router import router as auth_router
 from app.events.router import router as events_router
 from app.registrations.router import router as registrations_router
+from app.groups.router import router as groups_router
 from app.testing.router import router as testing_router
 from app.core.error_handlers import problem_exception_handler, validation_exception_handler
 from app.core.database import Base, engine, SessionLocal, EventDB
@@ -76,6 +77,7 @@ def health_check() -> dict[str, str]:
 api_v1_router.include_router(auth_router)
 api_v1_router.include_router(events_router)
 api_v1_router.include_router(registrations_router)
+api_v1_router.include_router(groups_router)
 api_v1_router.include_router(testing_router)
 
 app.include_router(api_v1_router)
