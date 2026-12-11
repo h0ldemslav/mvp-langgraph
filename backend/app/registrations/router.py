@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, date
+from datetime import datetime, date, timezone
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import JSONResponse
@@ -103,8 +103,8 @@ def create_registration(
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    # 1. Check registration time window
-    now = datetime.utcnow()
+    # 1. Check registration time window (UTC)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if now < event.registration_starts_at or now > event.registration_ends_at:
         return raise_problem(409, ErrorCode.REGISTRATION_CLOSED, "Registration is closed for this event")
 
@@ -224,8 +224,8 @@ def patch_my_registration(
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    # Check registration time window for editing
-    now = datetime.utcnow()
+    # Check registration time window for editing (UTC)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
     if now < event.registration_starts_at or now > event.registration_ends_at:
         return raise_problem(409, ErrorCode.REGISTRATION_CLOSED, "Registration editing window is closed")
 

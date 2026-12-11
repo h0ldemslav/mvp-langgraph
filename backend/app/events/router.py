@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, date
+from datetime import datetime, timezone, date
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from pydantic import BaseModel, Field, ConfigDict, model_validator
@@ -92,22 +92,36 @@ class EventPatch(BaseModel):
                     raise ValueError(f"Invalid UUID in organizerUserIds: {org_id}")
         return self
 
+def _to_naive_utc(dt: datetime) -> datetime:
+    """Normalize an aware or naive datetime to naive UTC for PostgreSQL DateTime storage."""
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _format_utc_iso(dt: datetime) -> str:
+    """Serialize a stored naive-UTC (or aware) datetime with explicit 'Z' UTC marker."""
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return dt.isoformat() + "Z"
+
+
 def event_to_dict(e: EventDB) -> dict:
     return {
         "id": str(e.id),
         "name": e.name,
         "description": e.description,
-        "startDate": e.start_date.isoformat(),
-        "endDate": e.end_date.isoformat(),
-        "registrationOpensAt": e.registration_starts_at.isoformat(),
-        "registrationClosesAt": e.registration_ends_at.isoformat(),
-        "programSelectionOpensAt": e.program_selection_starts_at.isoformat() if e.program_selection_starts_at else None,
-        "programSelectionClosesAt": e.program_selection_closes_at.isoformat() if e.program_selection_closes_at else None,
+        "startDate": _format_utc_iso(e.start_date),
+        "endDate": _format_utc_iso(e.end_date),
+        "registrationOpensAt": _format_utc_iso(e.registration_starts_at),
+        "registrationClosesAt": _format_utc_iso(e.registration_ends_at),
+        "programSelectionOpensAt": _format_utc_iso(e.program_selection_starts_at) if e.program_selection_starts_at else None,
+        "programSelectionClosesAt": _format_utc_iso(e.program_selection_closes_at) if e.program_selection_closes_at else None,
         "capacity": e.max_capacity,
         "maxGroupSize": e.max_group_size,
         "organizerUserIds": [str(e.main_organizer_user_id)] if e.main_organizer_user_id else [],
         "openRoles": e.allowed_roles.split(",") if e.allowed_roles else ["participant", "group_leader"],
-        "createdAt": e.created_at.isoformat(),
+        "createdAt": _format_utc_iso(e.created_at),
     }
 
 @router.get("/events", response_model=dict)
@@ -135,19 +149,26 @@ def create_event(
     if not is_user_admin(current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only administrators can create events")
 
-    if payload.registrationClosesAt > payload.endDate:
+    start_utc = _to_naive_utc(payload.startDate)
+    end_utc = _to_naive_utc(payload.endDate)
+    reg_opens_utc = _to_naive_utc(payload.registrationOpensAt)
+    reg_closes_utc = _to_naive_utc(payload.registrationClosesAt)
+    prog_opens_utc = _to_naive_utc(payload.programSelectionOpensAt) if payload.programSelectionOpensAt else None
+    prog_closes_utc = _to_naive_utc(payload.programSelectionClosesAt) if payload.programSelectionClosesAt else None
+
+    if reg_closes_utc > end_utc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="registrationClosesAt cannot be after endDate")
 
     organizer_id = uuid.UUID(payload.organizerUserIds[0]) if payload.organizerUserIds else current_user.id
     event = EventDB(
         name=payload.name,
         description=payload.description,
-        start_date=payload.startDate,
-        end_date=payload.endDate,
-        registration_starts_at=payload.registrationOpensAt,
-        registration_ends_at=payload.registrationClosesAt,
-        program_selection_starts_at=payload.programSelectionOpensAt,
-        program_selection_closes_at=payload.programSelectionClosesAt,
+        start_date=start_utc,
+        end_date=end_utc,
+        registration_starts_at=reg_opens_utc,
+        registration_ends_at=reg_closes_utc,
+        program_selection_starts_at=prog_opens_utc,
+        program_selection_closes_at=prog_closes_utc,
         max_capacity=payload.capacity,
         max_group_size=payload.maxGroupSize,
         main_organizer_user_id=organizer_id,
@@ -191,14 +212,14 @@ def patch_event(
     if payload.organizerUserIds is not None and not current_user.is_admin:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only admins can change organizers")
     
-    # Combined values check for date validation on patch
-    new_start = payload.startDate if payload.startDate is not None else event.start_date
-    new_end = payload.endDate if payload.endDate is not None else event.end_date
+    # Combined values check for date validation on patch (normalized to naive UTC)
+    new_start = _to_naive_utc(payload.startDate) if payload.startDate is not None else event.start_date
+    new_end = _to_naive_utc(payload.endDate) if payload.endDate is not None else event.end_date
     if new_start > new_end:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="startDate must be <= endDate")
 
-    new_reg_opens = payload.registrationOpensAt if payload.registrationOpensAt is not None else event.registration_starts_at
-    new_reg_closes = payload.registrationClosesAt if payload.registrationClosesAt is not None else event.registration_ends_at
+    new_reg_opens = _to_naive_utc(payload.registrationOpensAt) if payload.registrationOpensAt is not None else event.registration_starts_at
+    new_reg_closes = _to_naive_utc(payload.registrationClosesAt) if payload.registrationClosesAt is not None else event.registration_ends_at
     if new_reg_opens >= new_reg_closes:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="registrationOpensAt must be < registrationClosesAt")
     if new_reg_closes > new_end:
@@ -206,12 +227,12 @@ def patch_event(
 
     if payload.name is not None: event.name = payload.name
     if payload.description is not None: event.description = payload.description
-    if payload.startDate is not None: event.start_date = payload.startDate
-    if payload.endDate is not None: event.end_date = payload.endDate
-    if payload.registrationOpensAt is not None: event.registration_starts_at = payload.registrationOpensAt
-    if payload.registrationClosesAt is not None: event.registration_ends_at = payload.registrationClosesAt
-    if payload.programSelectionOpensAt is not None: event.program_selection_starts_at = payload.programSelectionOpensAt
-    if payload.programSelectionClosesAt is not None: event.program_selection_closes_at = payload.programSelectionClosesAt
+    if payload.startDate is not None: event.start_date = new_start
+    if payload.endDate is not None: event.end_date = new_end
+    if payload.registrationOpensAt is not None: event.registration_starts_at = new_reg_opens
+    if payload.registrationClosesAt is not None: event.registration_ends_at = new_reg_closes
+    if payload.programSelectionOpensAt is not None: event.program_selection_starts_at = _to_naive_utc(payload.programSelectionOpensAt)
+    if payload.programSelectionClosesAt is not None: event.program_selection_closes_at = _to_naive_utc(payload.programSelectionClosesAt)
     if payload.capacity is not None: event.max_capacity = payload.capacity
     if payload.maxGroupSize is not None: event.max_group_size = payload.maxGroupSize
     if payload.openRoles is not None: event.allowed_roles = ",".join(payload.openRoles)

@@ -11,6 +11,7 @@ export function EventList() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedEventForReg, setSelectedEventForReg] = useState<EventItem | null>(null);
   const [selectedEventForDetail, setSelectedEventForDetail] = useState<EventItem | null>(null);
+  const [detailRefreshKey, setDetailRefreshKey] = useState(0);
 
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -96,10 +97,25 @@ export function EventList() {
   const isAdmin = user && user.roles.includes('admin');
   const now = new Date();
 
+  const renderRegistrationModal = () =>
+    selectedEventForReg ? (
+      <RegistrationModal
+        eventId={selectedEventForReg.id}
+        eventName={selectedEventForReg.name}
+        isOpen={true}
+        onClose={() => setSelectedEventForReg(null)}
+        onSuccess={() => {
+          setSelectedEventForDetail(selectedEventForReg);
+          setDetailRefreshKey((k) => k + 1);
+        }}
+      />
+    ) : null;
+
   if (selectedEventForDetail) {
     const regClosesAt = new Date(selectedEventForDetail.registrationClosesAt);
     const regOpensAt = new Date(selectedEventForDetail.registrationOpensAt);
     const isRegOpen = now >= regOpensAt && now <= regClosesAt;
+    const isBeforeReg = now < regOpensAt;
 
     return (
       <div className="max-w-7xl mx-auto px-4 py-8">
@@ -128,8 +144,12 @@ export function EventList() {
                 }}
                 className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded text-sm shadow transition"
               >
-                Registrovat se na akci (US-F2.1)
+                Registrovat se na akci
               </button>
+            ) : isBeforeReg ? (
+              <span className="inline-block px-3 py-2 bg-blue-100 text-blue-800 font-semibold rounded text-sm">
+                Registrace se otevírá {regOpensAt.toLocaleString('cs-CZ')}
+              </span>
             ) : (
               <span className="inline-block px-3 py-2 bg-gray-200 text-gray-700 font-semibold rounded text-sm">
                 Registrace je uzavřena
@@ -137,7 +157,11 @@ export function EventList() {
             )}
           </div>
         </div>
-        <RegistrationDetailView preselectedEventId={selectedEventForDetail.id} />
+        <RegistrationDetailView
+          key={`${selectedEventForDetail.id}-${detailRefreshKey}`}
+          preselectedEventId={selectedEventForDetail.id}
+        />
+        {renderRegistrationModal()}
       </div>
     );
   }
@@ -227,17 +251,7 @@ export function EventList() {
         </div>
       )}
 
-      {selectedEventForReg && (
-        <RegistrationModal
-          eventId={selectedEventForReg.id}
-          eventName={selectedEventForReg.name}
-          isOpen={true}
-          onClose={() => setSelectedEventForReg(null)}
-          onSuccess={() => {
-            setSelectedEventForDetail(selectedEventForReg);
-          }}
-        />
-      )}
+      {renderRegistrationModal()}
 
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4" role="dialog" aria-modal="true">
