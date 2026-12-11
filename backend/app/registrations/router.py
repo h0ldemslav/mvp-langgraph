@@ -129,6 +129,9 @@ def create_registration(
 
     # 5. Leader must be adult check (if role is group_leader)
     birth_date = payload.data.basic.birthDate
+    if birth_date and birth_date > date.today():
+        return raise_problem(422, ErrorCode.VALIDATION_ERROR, "Datum narození musí být v minulosti")
+
     age = calculate_age(birth_date, event.start_date)
     is_minor = age < 18
 
@@ -233,6 +236,20 @@ def patch_my_registration(
     if not reg:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found")
 
+    # Check if role is group_leader and resulting age is minor
+    new_birth_date = reg.birth_date
+    if payload.data and payload.data.basic and payload.data.basic.birthDate is not None:
+        new_birth_date = payload.data.basic.birthDate
+        if new_birth_date > date.today():
+            return raise_problem(422, ErrorCode.VALIDATION_ERROR, "Datum narození musí být v minulosti")
+
+    roles_list = reg.roles.split(",") if reg.roles else ["participant"]
+    age = calculate_age(new_birth_date, event.start_date)
+    is_minor = age < 18
+
+    if "group_leader" in roles_list and is_minor:
+        return raise_problem(409, ErrorCode.LEADER_MUST_BE_ADULT, "Group leader must be an adult")
+
     data = payload.data
     if data.basic:
         if data.basic.firstName is not None: reg.first_name = data.basic.firstName
@@ -250,6 +267,14 @@ def patch_my_registration(
 
     if data.diet:
         if data.diet.notes is not None: reg.diet_notes = data.diet.notes
+
+    # Update blocking reasons if minor status changed
+    if is_minor and not reg.group_id:
+        reg.status = "awaiting_group"
+        reg.blocking_reasons = "MINOR_REQUIRES_GROUP"
+    else:
+        reg.status = "completed"
+        reg.blocking_reasons = None
 
     db.commit()
     db.refresh(reg)

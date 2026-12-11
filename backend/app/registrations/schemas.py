@@ -18,7 +18,7 @@ class BasicDataInput(BaseModel):
 
 class ContactDataInput(BaseModel):
     email: EmailStr
-    phone: Optional[str] = Field(None, pattern=r"^\+?[0-9 ]{9,20}$")
+    phone: Optional[str] = Field(None, pattern=r"^\+?[0-9 ]{9,20}$", description="Telefonní číslo ve formátu např. +420123456789 (9 až 20 znaků)")
 
 class HealthDataInput(BaseModel):
     conditions: Optional[str] = Field(None, max_length=1000)
@@ -52,7 +52,7 @@ class BasicDataPatch(BaseModel):
 
 class ContactDataPatch(BaseModel):
     email: Optional[EmailStr] = None
-    phone: Optional[str] = Field(None, pattern=r"^\+?[0-9 ]{9,20}$")
+    phone: Optional[str] = Field(None, pattern=r"^\+?[0-9 ]{9,20}$", description="Telefonní číslo ve formátu např. +420123456789 (9 až 20 znaků)")
 
 class RegistrationDataPatch(BaseModel):
     basic: Optional[BasicDataPatch] = None

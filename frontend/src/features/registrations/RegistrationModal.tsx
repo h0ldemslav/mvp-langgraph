@@ -11,7 +11,7 @@ interface RegistrationModalProps {
 }
 
 export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSuccess }: RegistrationModalProps) {
-  const { prefill } = useAuth();
+  const { user, prefill } = useAuth();
   const [role, setRole] = useState<'participant' | 'group_leader'>('participant');
   const [groupCode, setGroupCode] = useState('');
   
@@ -28,38 +28,55 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [successData, setSuccessData] = useState<any>(null);
 
   useEffect(() => {
+    if (user) {
+      setFirstName(user.firstName || '');
+      setLastName(user.lastName || '');
+      if (user.birthDate) {
+        setBirthDate(user.birthDate);
+      }
+      setEmail(user.email || '');
+      setPhone(user.phone || '');
+    }
     if (prefill) {
       if (prefill.basic) {
-        setFirstName(prefill.basic.firstName || '');
-        setLastName(prefill.basic.lastName || '');
-        if (prefill.basic.birthDate) {
-          setBirthDate(prefill.basic.birthDate);
-        }
+        if (prefill.basic.firstName) setFirstName(prefill.basic.firstName);
+        if (prefill.basic.lastName) setLastName(prefill.basic.lastName);
+        if (prefill.basic.birthDate) setBirthDate(prefill.basic.birthDate);
       }
       if (prefill.contact) {
-        setEmail(prefill.contact.email || '');
-        setPhone(prefill.contact.phone || '');
+        if (prefill.contact.email) setEmail(prefill.contact.email);
+        if (prefill.contact.phone) setPhone(prefill.contact.phone);
       }
     }
-  }, [prefill]);
+  }, [user, prefill]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setFieldErrors({});
 
     if (!birthDate) {
-      setErrorMsg('Datum narození je povinné.');
+      setFieldErrors(prev => ({ ...prev, 'data.basic.birthDate': 'Datum narození je povinné.' }));
       return;
     }
     const bDate = new Date(birthDate);
     if (bDate > new Date()) {
-      setErrorMsg('Datum narození musí být v minulosti.');
+      setFieldErrors(prev => ({ ...prev, 'data.basic.birthDate': 'Datum narození musí být v minulosti (nemůže být v budoucnosti).' }));
       return;
+    }
+
+    if (phone) {
+      const phoneRegex = /^\+?[0-9 ]{9,20}$/;
+      if (!phoneRegex.test(phone)) {
+        setFieldErrors(prev => ({ ...prev, 'data.contact.phone': 'Neplatný formát telefonního čísla (vyžadováno např. +420123456789, 9 až 20 znaků).' }));
+        return;
+      }
     }
 
     setLoading(true);
@@ -97,7 +114,18 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
       else if (err.code === 'ALREADY_REGISTERED') msg = 'Uživatel je již na tuto akci registrován (ALREADY_REGISTERED).';
       else if (err.code === 'LEADER_MUST_BE_ADULT') msg = 'Vedoucí oddílu/družiny musí být dospělý (LEADER_MUST_BE_ADULT).';
       else if (err.errors && Array.isArray(err.errors)) {
-        msg = err.errors.map((e: any) => `${e.field}: ${e.message}`).join(', ');
+        const fErrs: Record<string, string> = {};
+        err.errors.forEach((e: any) => {
+          let fieldMsg = e.message;
+          if (e.field?.includes('phone') || e.code === 'PATTERN') {
+            fieldMsg = 'Neplatný formát telefonního čísla (zadejte např. +420123456789).';
+          } else if (e.field?.includes('birthDate')) {
+            fieldMsg = 'Datum narození musí být v minulosti.';
+          }
+          fErrs[e.field] = fieldMsg;
+        });
+        setFieldErrors(fErrs);
+        msg = 'Prosím opravte chyby ve formuláři.';
       }
       setErrorMsg(msg);
     } finally {
@@ -184,6 +212,7 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
                     onChange={(e) => setFirstName(e.target.value)}
                     className="w-full border border-gray-300 rounded p-2"
                   />
+                  {fieldErrors['data.basic.firstName'] && <p className="text-xs text-red-600 mt-1">{fieldErrors['data.basic.firstName']}</p>}
                 </div>
                 <div>
                   <label className="block font-medium text-gray-700 mb-1">Příjmení *</label>
@@ -194,6 +223,7 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
                     onChange={(e) => setLastName(e.target.value)}
                     className="w-full border border-gray-300 rounded p-2"
                   />
+                  {fieldErrors['data.basic.lastName'] && <p className="text-xs text-red-600 mt-1">{fieldErrors['data.basic.lastName']}</p>}
                 </div>
                 <div>
                   <label className="block font-medium text-gray-700 mb-1">Datum narození *</label>
@@ -205,6 +235,7 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
                     onChange={(e) => setBirthDate(e.target.value)}
                     className="w-full border border-gray-300 rounded p-2"
                   />
+                  {fieldErrors['data.basic.birthDate'] && <p className="text-xs text-red-600 mt-1">{fieldErrors['data.basic.birthDate']}</p>}
                 </div>
               </div>
             </div>
@@ -222,6 +253,7 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
                     onChange={(e) => setEmail(e.target.value)}
                     className="w-full border border-gray-300 rounded p-2"
                   />
+                  {fieldErrors['data.contact.email'] && <p className="text-xs text-red-600 mt-1">{fieldErrors['data.contact.email']}</p>}
                 </div>
                 <div>
                   <label className="block font-medium text-gray-700 mb-1">Telefon</label>
@@ -232,6 +264,7 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
                     placeholder="+420..."
                     className="w-full border border-gray-300 rounded p-2"
                   />
+                  {fieldErrors['data.contact.phone'] && <p className="text-xs text-red-600 mt-1">{fieldErrors['data.contact.phone']}</p>}
                 </div>
               </div>
             </div>

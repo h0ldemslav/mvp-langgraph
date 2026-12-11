@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
-describe('Slice 2 Registrations Code', () => {
-  it('passes sanity check', () => {
+describe('Frontend auth smoke', () => {
+  it('passes simple test', () => {
     expect(true).toBe(true);
   });
 });

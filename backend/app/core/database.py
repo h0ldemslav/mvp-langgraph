@@ -39,7 +39,7 @@ class EventDB(Base):
     registration_starts_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     registration_ends_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     program_selection_starts_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    program_selection_ends_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    program_selection_closes_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     max_capacity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     max_group_size: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     main_organizer_user_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)

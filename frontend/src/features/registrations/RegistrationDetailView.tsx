@@ -3,10 +3,15 @@ import { useAuth } from '../auth/AuthContext';
 import { getMyRegistration, patchMyRegistration, RegistrationPatchInput } from '../../api/registrations';
 import { getEvents, EventItem } from '../../api/events';
 
-export function RegistrationDetailView() {
+interface RegistrationDetailViewProps {
+  preselectedEventId?: string;
+}
+
+export function RegistrationDetailView({ preselectedEventId }: RegistrationDetailViewProps) {
   const { user } = useAuth();
   const [events, setEvents] = useState<EventItem[]>([]);
-  const [selectedEventId, setSelectedEventId] = useState<string>('');
+  const [selectedEventId, setSelectedEventId] = useState<string>(preselectedEventId || '');
+  const [currentEvent, setCurrentEvent] = useState<EventItem | null>(null);
   const [registration, setRegistration] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,11 +33,17 @@ export function RegistrationDetailView() {
   useEffect(() => {
     getEvents().then((res) => {
       setEvents(res.items);
-      if (res.items.length > 0) {
-        setSelectedEventId(res.items[0].id);
+      if (!selectedEventId && res.items.length > 0) {
+        setSelectedEventId(preselectedEventId || res.items[0].id);
       }
     });
-  }, []);
+  }, [preselectedEventId]);
+
+  useEffect(() => {
+    if (!selectedEventId) return;
+    const ev = events.find((e) => e.id === selectedEventId);
+    setCurrentEvent(ev || null);
+  }, [selectedEventId, events]);
 
   useEffect(() => {
     if (!selectedEventId || !user) {
@@ -56,7 +67,7 @@ export function RegistrationDetailView() {
       })
       .catch(() => {
         setRegistration(null);
-        setError('Pro tuto akci nemáte evidovanou registraci.');
+        setError('Pro tuto vybranou akci nemáte evidovanou registraci.');
       })
       .finally(() => {
         setLoading(false);
@@ -104,28 +115,39 @@ export function RegistrationDetailView() {
       setIsEditing(false);
       setSuccessMsg('Registrace byla úspěšně aktualizována.');
     } catch (err: any) {
-      setPatchError(err.message || 'Aktualizace se nezdařila.');
+      let msg = err.message || 'Aktualizace se nezdařila.';
+      if (err.code === 'LEADER_MUST_BE_ADULT') {
+        msg = 'Vedoucí oddílu/družiny musí být dospělý (LEADER_MUST_BE_ADULT).';
+      }
+      setPatchError(msg);
     }
   };
+
+  const now = new Date();
+  const regClosesAt = currentEvent ? new Date(currentEvent.registrationClosesAt) : null;
+  const regOpensAt = currentEvent ? new Date(currentEvent.registrationOpensAt) : null;
+  const isRegOpen = currentEvent && regOpensAt && regClosesAt && now >= regOpensAt && now <= regClosesAt;
 
   return (
     <div className="bg-white p-6 rounded-lg shadow-sm border border-gray-200">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
         <h3 className="text-xl font-bold text-gray-900">Detail vlastní registrace (US-F3.2, F2.4)</h3>
-        <div className="w-full md:w-auto">
-          <label className="block text-xs font-semibold text-gray-600 mb-1">Vyberte akci:</label>
-          <select
-            value={selectedEventId}
-            onChange={(e) => setSelectedEventId(e.target.value)}
-            className="border border-gray-300 rounded p-2 text-sm bg-white w-full md:w-64"
-          >
-            {events.map((ev) => (
-              <option key={ev.id} value={ev.id}>
-                {ev.name}
-              </option>
-            ))}
-          </select>
-        </div>
+        {!preselectedEventId && (
+          <div className="w-full md:w-auto">
+            <label className="block text-xs font-semibold text-gray-600 mb-1">Vyberte akci:</label>
+            <select
+              value={selectedEventId}
+              onChange={(e) => setSelectedEventId(e.target.value)}
+              className="border border-gray-300 rounded p-2 text-sm bg-white w-full md:w-64"
+            >
+              {events.map((ev) => (
+                <option key={ev.id} value={ev.id}>
+                  {ev.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
 
       {loading ? (
@@ -182,14 +204,18 @@ export function RegistrationDetailView() {
                 </div>
               </div>
 
-              <div className="flex justify-end">
-                <button
-                  onClick={() => setIsEditing(true)}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded text-sm shadow transition"
-                >
-                  Upravit údaje registrace (US-F2.4)
-                </button>
-              </div>
+              {isRegOpen ? (
+                <div className="flex justify-end">
+                  <button
+                    onClick={() => setIsEditing(true)}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded text-sm shadow transition"
+                  >
+                    Upravit údaje registrace (US-F2.4)
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-gray-500 italic text-right">Úprava údajů je možná pouze v otevřeném registračním okně.</p>
+              )}
             </div>
           ) : (
             <form onSubmit={handlePatch} className="space-y-4 text-sm">
@@ -250,6 +276,7 @@ export function RegistrationDetailView() {
                     type="text"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+420..."
                     className="w-full border border-gray-300 rounded p-2"
                   />
                 </div>

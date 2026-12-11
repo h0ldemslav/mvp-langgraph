@@ -18,7 +18,7 @@ export function EventList() {
   const [newStartDate, setNewStartDate] = useState('2025-06-01T09:00');
   const [newEndDate, setNewEndDate] = useState('2025-06-05T17:00');
   const [newRegOpens, setNewRegOpens] = useState('2025-01-01T00:00');
-  const [newRegCloses, setNewRegCloses] = useState('2025-05-31T23:59');
+  const [newRegCloses, setNewRegCloses] = useState('2025-06-05T23:59');
   const [formError, setFormError] = useState<string | null>(null);
   const { user } = useAuth();
 
@@ -57,6 +57,10 @@ export function EventList() {
       setFormError('Začátek registrace (registrationOpensAt) musí být dříve než konec registrace.');
       return;
     }
+    if (regCloses > end) {
+      setFormError('Konec registrace (registrationClosesAt) nemůže být po konci akce.');
+      return;
+    }
 
     try {
       await createEvent({
@@ -90,8 +94,13 @@ export function EventList() {
   }
 
   const isAdmin = user && user.roles.includes('admin');
+  const now = new Date();
 
   if (selectedEventForDetail) {
+    const regClosesAt = new Date(selectedEventForDetail.registrationClosesAt);
+    const regOpensAt = new Date(selectedEventForDetail.registrationOpensAt);
+    const isRegOpen = now >= regOpensAt && now <= regClosesAt;
+
     return (
       <div className="max-w-7xl mx-auto px-4 py-8">
         <button
@@ -103,22 +112,32 @@ export function EventList() {
         <div className="mb-6 bg-white p-6 rounded-lg shadow-sm border border-gray-200">
           <h2 className="text-2xl font-bold text-emerald-900 mb-2">{selectedEventForDetail.name}</h2>
           <p className="text-sm text-gray-600 mb-4">{selectedEventForDetail.description}</p>
+          <div className="text-xs text-gray-500 mb-4 space-y-1">
+            <p><strong>Registrace od:</strong> {new Date(selectedEventForDetail.registrationOpensAt).toLocaleString('cs-CZ')}</p>
+            <p><strong>Registrace do:</strong> {new Date(selectedEventForDetail.registrationClosesAt).toLocaleString('cs-CZ')}</p>
+          </div>
           <div className="flex gap-4">
-            <button
-              onClick={() => {
-                if (!user) {
-                  alert('Pro registraci se musíte nejprve přihlásit.');
-                  return;
-                }
-                setSelectedEventForReg(selectedEventForDetail);
-              }}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded text-sm shadow transition"
-            >
-              Registrovat se na akci (US-F2.1)
-            </button>
+            {isRegOpen ? (
+              <button
+                onClick={() => {
+                  if (!user) {
+                    alert('Pro registraci se musíte nejprve přihlásit.');
+                    return;
+                  }
+                  setSelectedEventForReg(selectedEventForDetail);
+                }}
+                className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-4 py-2 rounded text-sm shadow transition"
+              >
+                Registrovat se na akci (US-F2.1)
+              </button>
+            ) : (
+              <span className="inline-block px-3 py-2 bg-gray-200 text-gray-700 font-semibold rounded text-sm">
+                Registrace je uzavřena
+              </span>
+            )}
           </div>
         </div>
-        <RegistrationDetailView />
+        <RegistrationDetailView preselectedEventId={selectedEventForDetail.id} />
       </div>
     );
   }
@@ -146,46 +165,65 @@ export function EventList() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {events.map((ev) => (
-            <div key={ev.id} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden flex flex-col justify-between hover:shadow-md transition">
-              <div className="p-6">
-                <h3 className="text-xl font-bold text-emerald-900 mb-2">{ev.name}</h3>
-                <p className="text-sm text-gray-600 mb-4 line-clamp-3">{ev.description || 'Bez popisu.'}</p>
-                <div className="text-xs text-gray-500 space-y-1">
-                  <p><strong>Začátek:</strong> {new Date(ev.startDate).toLocaleDateString('cs-CZ')}</p>
-                  <p><strong>Konec:</strong> {new Date(ev.endDate).toLocaleDateString('cs-CZ')}</p>
-                  <p><strong>Kapacita:</strong> {ev.capacity !== undefined && ev.capacity !== null ? ev.capacity : 'Neomezeno'}</p>
-                  <p><strong>Registrace od:</strong> {new Date(ev.registrationOpensAt).toLocaleDateString('cs-CZ')}</p>
-                  <p><strong>Registrace do:</strong> {new Date(ev.registrationClosesAt).toLocaleDateString('cs-CZ')}</p>
+          {events.map((ev) => {
+            const regOpensAt = new Date(ev.registrationOpensAt);
+            const regClosesAt = new Date(ev.registrationClosesAt);
+            const isRegOpen = now >= regOpensAt && now <= regClosesAt;
+            const isBeforeReg = now < regOpensAt;
+
+            return (
+              <div key={ev.id} className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden flex flex-col justify-between hover:shadow-md transition">
+                <div className="p-6">
+                  <h3 className="text-xl font-bold text-emerald-900 mb-2">{ev.name}</h3>
+                  <p className="text-sm text-gray-600 mb-4 line-clamp-3">{ev.description || 'Bez popisu.'}</p>
+                  <div className="text-xs text-gray-500 space-y-1">
+                    <p><strong>Začátek:</strong> {new Date(ev.startDate).toLocaleDateString('cs-CZ')}</p>
+                    <p><strong>Konec:</strong> {new Date(ev.endDate).toLocaleDateString('cs-CZ')}</p>
+                    <p><strong>Kapacita:</strong> {ev.capacity !== undefined && ev.capacity !== null ? ev.capacity : 'Neomezeno'}</p>
+                    <p><strong>Registrace od:</strong> {new Date(ev.registrationOpensAt).toLocaleDateString('cs-CZ')}</p>
+                    <p><strong>Registrace do:</strong> {new Date(ev.registrationClosesAt).toLocaleDateString('cs-CZ')}</p>
+                  </div>
+                </div>
+                <div className="bg-gray-50 px-6 py-4 border-t border-gray-100 flex justify-between items-center">
+                  {isRegOpen ? (
+                    <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full">
+                      Registrace otevřena
+                    </span>
+                  ) : isBeforeReg ? (
+                    <span className="text-xs font-semibold px-2.5 py-1 bg-blue-100 text-blue-800 rounded-full">
+                      Registrace se otevírá {regOpensAt.toLocaleDateString('cs-CZ')}
+                    </span>
+                  ) : (
+                    <span className="text-xs font-semibold px-2.5 py-1 bg-gray-200 text-gray-700 rounded-full">
+                      Registrace uzavřena
+                    </span>
+                  )}
+                  <div className="flex space-x-2">
+                    <button
+                      onClick={() => setSelectedEventForDetail(ev)}
+                      className="text-emerald-700 hover:text-emerald-900 font-medium text-sm"
+                    >
+                      Detail akce →
+                    </button>
+                    {isRegOpen && (
+                      <button
+                        onClick={() => {
+                          if (!user) {
+                            alert('Pro registraci se musíte nejprve přihlásit.');
+                            return;
+                          }
+                          setSelectedEventForReg(ev);
+                        }}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded text-xs font-semibold shadow transition"
+                      >
+                        Registrovat
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="bg-gray-50 px-6 py-4 border-t border-gray-100 flex justify-between items-center">
-                <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded-full">
-                  Registrace otevřena
-                </span>
-                <div className="flex space-x-2">
-                  <button
-                    onClick={() => setSelectedEventForDetail(ev)}
-                    className="text-emerald-700 hover:text-emerald-900 font-medium text-sm"
-                  >
-                    Detail akce →
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (!user) {
-                        alert('Pro registraci se musíte nejprve přihlásit.');
-                        return;
-                      }
-                      setSelectedEventForReg(ev);
-                    }}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1 rounded text-xs font-semibold shadow transition"
-                  >
-                    Registrovat
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
