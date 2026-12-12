@@ -82,7 +82,7 @@ class ProgramPatch(BaseModel):
     startsAt: Optional[datetime] = None
     endsAt: Optional[datetime] = None
     location: Optional[str] = Field(None, min_length=1, max_length=200)
-    capacity: Optional[int] = None
+    capacity: Optional[int] = Field(None, ge=1)
     availableForRoles: Optional[List[str]] = None
 
     model_config = ConfigDict(min_properties=1)
@@ -221,6 +221,10 @@ def create_program(
     ends_at = _to_naive_utc(payload.endsAt)
     if starts_at >= ends_at:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="startsAt must be < endsAt")
+
+    # Validate program time bounds within event start_date and end_date
+    if starts_at < event.start_date or ends_at > event.end_date:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Program must be within event start and end dates")
 
     program = ProgramDB(
         id=uuid.uuid4(),
@@ -367,7 +371,7 @@ def patch_program(
 
     if payload.capacity is not None:
         if payload.capacity < 1:
-            return raise_program_problem(409, ErrorCode.CAPACITY_BELOW_SIGNUPS, "Capacity cannot be below 1")
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Capacity cannot be below 1")
         signed_count = db.query(ProgramSignupDB).filter(ProgramSignupDB.program_id == program.id).count()
         if payload.capacity < signed_count:
             return raise_program_problem(409, ErrorCode.CAPACITY_BELOW_SIGNUPS, "Capacity cannot be below current number of signups")
@@ -383,6 +387,9 @@ def patch_program(
 
     if program.starts_at >= program.ends_at:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="startsAt must be < endsAt")
+
+    if program.starts_at < event.start_date or program.ends_at > event.end_date:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Program must be within event start and end dates")
 
     db.commit()
     db.refresh(program)
