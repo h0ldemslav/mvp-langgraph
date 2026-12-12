@@ -14,6 +14,7 @@ from app.core.errors import ErrorCode, ProblemDetails
 from app.registrations.models import RegistrationDB
 from app.registrations.schemas import RegistrationCreateRequest, RegistrationPatchRequest
 from app.registrations import generate_registration_code
+from app.groups.models import GroupDB
 
 router = APIRouter(tags=["registrations"])
 
@@ -138,10 +139,30 @@ def create_registration(
     if payload.role == "group_leader" and is_minor:
         return raise_problem(409, ErrorCode.LEADER_MUST_BE_ADULT, "Group leader must be an adult")
 
-    # 6. Minor without groupCode check
+    # 6. Group code handling if provided directly at registration
+    target_group_id = None
     status_val = "completed"
     blocking_reasons_str = None
-    if is_minor and not payload.groupCode:
+
+    if payload.groupCode:
+        normalized_code = payload.groupCode.strip().upper()
+        group = db.query(GroupDB).filter(
+            GroupDB.event_id == ev_uuid,
+            GroupDB.join_code == normalized_code
+        ).first()
+        if not group:
+            return raise_problem(409, ErrorCode.GROUP_CODE_INVALID, "Invalid group code")
+
+        # Check max group size
+        if event.max_group_size is not None:
+            current_members = db.query(RegistrationDB).filter(RegistrationDB.group_id == group.id).count()
+            if current_members >= event.max_group_size:
+                return raise_problem(409, ErrorCode.GROUP_FULL, "Group is full")
+        
+        target_group_id = group.id
+        status_val = "completed"
+        blocking_reasons_str = None
+    elif is_minor:
         status_val = "awaiting_group"
         blocking_reasons_str = "MINOR_REQUIRES_GROUP"
 
@@ -159,6 +180,7 @@ def create_registration(
         roles=payload.role,
         status=status_val,
         blocking_reasons=blocking_reasons_str,
+        group_id=target_group_id,
         first_name=payload.data.basic.firstName,
         last_name=payload.data.basic.lastName,
         birth_date=payload.data.basic.birthDate,

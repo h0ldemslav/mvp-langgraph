@@ -61,7 +61,7 @@ def create_group(
 
     roles = reg.roles.split(",") if reg.roles else []
     if "group_leader" not in roles:
-        return raise_group_problem(403, ErrorCode.FORBIDDEN, "User is not a group leader")
+        return raise_group_problem(403, ErrorCode.FORBIDDEN, "Uživatel nemá oprávnění vedoucího skupiny (group_leader).")
 
     # 2. Leader must be adult (age >= 18 at event start)
     age = calculate_age(reg.birth_date, event.start_date)
@@ -116,7 +116,6 @@ def get_group_members_list(group_id: uuid.UUID, db: Session, event: EventDB) -> 
         age = calculate_age(r.birth_date, event.start_date)
         is_minor = age < 18
         is_leader = group and group.leader_registration_id == r.id
-        roles = r.roles.split(",") if r.roles else []
         
         visible_categories = ["basic", "contact", "health", "diet"]
         data_output = {
@@ -197,6 +196,7 @@ def get_groups(
             "leaderRegistrationId": str(g.leader_registration_id),
             "leaderName": leader_name,
             "memberCount": member_count,
+            "members": get_group_members_list(g.id, db, event),
         })
 
     return {
@@ -352,21 +352,18 @@ def remove_group_member(
 
     target_reg = db.query(RegistrationDB).filter(RegistrationDB.id == reg_uuid, RegistrationDB.group_id == grp_uuid).first()
     if not target_reg:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member registration not found in this group")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found in this group")
 
-    # Cannot remove group leader if there are other members or if leader tries to remove themselves while members exist
+    # Cannot remove leader via member removal endpoint if leader
     if group.leader_registration_id == target_reg.id:
-        member_count = db.query(RegistrationDB).filter(RegistrationDB.group_id == group.id).count()
-        if member_count > 1:
-            return raise_group_problem(409, ErrorCode.LEADER_HAS_MEMBERS, "Cannot remove leader while group has members")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot remove group leader from group")
 
-    # Remove member from group
+    # Remove group from target registration
     target_reg.group_id = None
-    
-    # Check if target is minor -> if so, revert status to awaiting_group and set blockingReasons
+
+    # Check if target is minor -> if so, status becomes awaiting_group with MINOR_REQUIRES_GROUP
     age = calculate_age(target_reg.birth_date, event.start_date)
-    is_minor = age < 18
-    if is_minor:
+    if age < 18:
         target_reg.status = "awaiting_group"
         target_reg.blocking_reasons = "MINOR_REQUIRES_GROUP"
     else:

@@ -164,7 +164,14 @@ export function RegistrationDetailView({ preselectedEventId }: RegistrationDetai
               <p className="text-3xl font-extrabold text-emerald-950 font-mono tracking-widest">{registration.code}</p>
             </div>
             <div className="text-sm space-y-1">
-              <p><strong>Status:</strong> <span className="px-2 py-0.5 bg-emerald-200 text-emerald-900 rounded font-medium text-xs">{registration.status}</span></p>
+              <p>
+                <strong>Status:</strong>{' '}
+                {registration.status === 'awaiting_group' ? (
+                  <span className="px-2 py-0.5 bg-amber-200 text-amber-900 rounded font-bold text-xs">Čeká na skupinu</span>
+                ) : (
+                  <span className="px-2 py-0.5 bg-emerald-200 text-emerald-900 rounded font-medium text-xs">Dokončeno (completed)</span>
+                )}
+              </p>
               <p><strong>Věk na akce:</strong> {registration.ageAtEventStart} let ({registration.isMinor ? 'Nezletilý' : 'Dospělý'})</p>
               {registration.blockingReasons && registration.blockingReasons.length > 0 && (
                 <p className="text-red-700"><strong>Blokování:</strong> {registration.blockingReasons.join(', ')}</p>

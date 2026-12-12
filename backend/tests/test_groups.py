@@ -121,7 +121,69 @@ def test_group_lifecycle_and_member_removal():
     assert "MINOR_REQUIRES_GROUP" in res_minor_me.json()["blockingReasons"]
     assert res_minor_me.json()["groupId"] is None
 
-    # 7. Leader tries to remove themselves while leader has no members -> wait, if member count is 1 (leader), removal allowed or leader_has_members if other members exist. Leader has 1 member now, so removing leader succeeds.
-    leader_reg_id = group_data["leaderRegistrationId"]
-    res_remove_leader = client.delete(f"/api/v1/events/{event_id}/groups/{group_id}/members/{leader_reg_id}", headers=leader_headers)
-    assert res_remove_leader.status_code == 204
+def test_group_full_and_max_group_size():
+    client.post("/api/v1/test/reset")
+    
+    # 1. Create an event with maxGroupSize = 2 (leader + 1 member) using admin
+    res_admin = client.post("/api/v1/test/login-as", json={"email": "jan.novak@skaut.cz"})
+    admin_headers = {"Authorization": f"Bearer {res_admin.json()['token']}"}
+
+    event_payload = {
+        "name": "Akce s malou skupinou",
+        "startDate": "2035-07-01T09:00:00Z",
+        "endDate": "2035-07-05T17:00:00Z",
+        "registrationOpensAt": "2025-01-01T00:00:00Z",
+        "registrationClosesAt": "2035-07-05T17:00:00Z",
+        "capacity": 50,
+        "maxGroupSize": 2,
+        "organizerUserIds": [res_admin.json()["user"]["id"]],
+        "openRoles": ["participant", "group_leader"]
+    }
+    res_ev = client.post("/api/v1/events", json=event_payload, headers=admin_headers)
+    assert res_ev.status_code == 201
+    ev_id = res_ev.json()["id"]
+
+    # 2. Leader registers & creates group
+    res_leader = client.post("/api/v1/test/login-as", json={"email": "leader2@example.com"})
+    leader_headers = {"Authorization": f"Bearer {res_leader.json()['token']}"}
+    res_reg = client.post(f"/api/v1/events/{ev_id}/registrations", json={
+        "role": "group_leader",
+        "data": {
+            "basic": {"firstName": "Vedoucí", "lastName": "Dva", "birthDate": "1985-01-01"},
+            "contact": {"email": "leader2@example.com", "phone": "+420111222333"}
+        }
+    }, headers=leader_headers)
+    assert res_reg.status_code == 201
+
+    res_group = client.post(f"/api/v1/events/{ev_id}/groups", json={"name": "Malá družina"}, headers=leader_headers)
+    assert res_group.status_code == 201
+    join_code = res_group.json()["joinCode"]
+
+    # 3. First member joins successfully
+    res_m1 = client.post("/api/v1/test/login-as", json={"email": "member1@example.com"})
+    m1_headers = {"Authorization": f"Bearer {res_m1.json()['token']}"}
+    res_reg_m1 = client.post(f"/api/v1/events/{ev_id}/registrations", json={
+        "role": "participant",
+        "data": {
+            "basic": {"firstName": "Člen", "lastName": "Jedna", "birthDate": "2010-01-01"},
+            "contact": {"email": "member1@example.com", "phone": "+420444555666"}
+        }
+    }, headers=m1_headers)
+    assert res_reg_m1.status_code == 201
+    r_join1 = client.post(f"/api/v1/events/{ev_id}/groups/join", json={"code": join_code}, headers=m1_headers)
+    assert r_join1.status_code == 200
+
+    # 4. Second member tries to join -> GROUP_FULL (409)
+    res_m2 = client.post("/api/v1/test/login-as", json={"email": "member2@example.com"})
+    m2_headers = {"Authorization": f"Bearer {res_m2.json()['token']}"}
+    res_reg_m2 = client.post(f"/api/v1/events/{ev_id}/registrations", json={
+        "role": "participant",
+        "data": {
+            "basic": {"firstName": "Člen", "lastName": "Dva", "birthDate": "2011-01-01"},
+            "contact": {"email": "member2@example.com", "phone": "+420777888999"}
+        }
+    }, headers=m2_headers)
+    assert res_reg_m2.status_code == 201
+    r_join2 = client.post(f"/api/v1/events/{ev_id}/groups/join", json={"code": join_code}, headers=m2_headers)
+    assert r_join2.status_code == 409
+    assert r_join2.json()["code"] == "GROUP_FULL"

@@ -83,7 +83,7 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
     try {
       const payload = {
         role,
-        groupCode: groupCode || null,
+        groupCode: groupCode ? groupCode.trim().toUpperCase() : null,
         data: {
           basic: {
             firstName,
@@ -113,6 +113,8 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
       else if (err.code === 'EVENT_FULL') msg = 'Kapacita akce je naplněna (EVENT_FULL).';
       else if (err.code === 'ALREADY_REGISTERED') msg = 'Uživatel je již na tuto akci registrován (ALREADY_REGISTERED).';
       else if (err.code === 'LEADER_MUST_BE_ADULT') msg = 'Vedoucí oddílu/družiny musí být dospělý (LEADER_MUST_BE_ADULT).';
+      else if (err.code === 'GROUP_CODE_INVALID') msg = 'Zadaný kód skupiny je neplatný.';
+      else if (err.code === 'GROUP_FULL') msg = 'Zadaná skupina je již plná.';
       else if (err.errors && Array.isArray(err.errors)) {
         const fErrs: Record<string, string> = {};
         err.errors.forEach((e: any) => {
@@ -153,7 +155,14 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
               <span className="text-3xl font-extrabold text-emerald-950 font-mono tracking-widest">{successData.code}</span>
             </div>
             {successData.status === 'awaiting_group' && (
-              <p className="text-xs text-amber-700 font-medium">Upozornění: Jste nezletilý bez zadaného kódu skupiny (awaiting_group).</p>
+              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 text-xs rounded font-medium">
+                Čeká na skupinu (Nezletilý účastník bez přiřazeného oddílu). Můžete se později připojit kódem v záložce oddílů.
+              </div>
+            )}
+            {successData.status === 'completed' && successData.groupId && (
+              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-950 text-xs rounded font-medium">
+                Úspěšně zařazeni do skupiny/oddílu.
+              </div>
             )}
             <div className="pt-4 flex justify-center space-x-3">
               <button
@@ -191,10 +200,11 @@ export function RegistrationModal({ eventId, eventName, isOpen, onClose, onSucce
                 <label className="block font-medium text-gray-700 mb-1">Kód skupiny (nepovinné)</label>
                 <input
                   type="text"
+                  maxLength={6}
                   value={groupCode}
-                  onChange={(e) => setGroupCode(e.target.value)}
-                  placeholder="Např. GRP123"
-                  className="w-full border border-gray-300 rounded p-2"
+                  onChange={(e) => setGroupCode(e.target.value.toUpperCase())}
+                  placeholder="Např. A2B3C4"
+                  className="w-full border border-gray-300 rounded p-2 uppercase font-mono"
                 />
               </div>
             </div>

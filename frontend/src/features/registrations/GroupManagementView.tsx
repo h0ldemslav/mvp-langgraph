@@ -67,6 +67,8 @@ export function GroupManagementView({ preselectedEventId }: GroupManagementViewP
         msg = 'Vedoucí oddílu/družiny musí být plnoletý.';
       } else if (err.code === 'ALREADY_HAS_GROUP') {
         msg = 'Již jste členem jiné skupiny.';
+      } else if (err.status === 403 || err.message?.includes('group_leader') || err.message?.includes('oprávnění')) {
+        msg = 'Pro založení skupiny musíte mít roli vedoucího skupiny (group_leader).';
       }
       setCreateError(msg);
     }
@@ -131,7 +133,7 @@ export function GroupManagementView({ preselectedEventId }: GroupManagementViewP
       {/* Join Group Section */}
       <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg">
         <h4 className="font-bold text-amber-900 text-base mb-1">Připojit se do skupiny kódem (US-F4.2)</h4>
-        <p className="text-xs text-amber-700 mb-3">Zadejte 6místný kód obdržený od vedoucího vašeho oddílu (např. nezletilí účastníci).</p>
+        <p className="text-xs text-amber-700 mb-3">Zadejte 6místný kód obdržený od vedoucího vašeho oddílu (např. nezletilí účastníci ve stavu „Čeká na skupinu“).</p>
         {joinError && <div className="mb-2 p-2 bg-red-100 text-red-700 text-xs rounded">{joinError}</div>}
         {joinSuccess && <div className="mb-2 p-2 bg-emerald-100 text-emerald-800 text-xs rounded">{joinSuccess}</div>}
         <form onSubmit={handleJoinGroup} className="flex gap-2 max-w-md">
@@ -187,7 +189,7 @@ export function GroupManagementView({ preselectedEventId }: GroupManagementViewP
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center border-b pb-3 mb-4 gap-2">
                   <div>
                     <h5 className="font-extrabold text-lg text-emerald-900">{group.name}</h5>
-                    <p className="text-xs text-gray-600">Vedoucí: <strong>{group.leaderName}</strong> | Členů: {group.memberCount}</p>
+                    <p className="text-xs text-gray-600">Vedoucí: <strong>{group.leaderName}</strong> | Počet členů: {group.memberCount}</p>
                   </div>
                   <div className="bg-amber-100 text-amber-900 px-3 py-1.5 rounded font-mono font-bold text-sm tracking-widest border border-amber-300">
                     Kód: {group.joinCode}
