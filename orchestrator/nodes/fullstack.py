@@ -41,6 +41,8 @@ def _build_worker_prompts(
         "other slices or files outside the active slice's allowed_paths.\n"
         "You MUST implement backend code, frontend code, and automated tests strictly inside the\n"
         "slice's allowed_paths using the provided write_file tool. Never write outside allowed_paths.\n"
+        "Place ALL backend pytest tests under `backend/tests/` (never `backend/app/tests/`, because "
+        "`backend/pyproject.toml` sets `testpaths = ['tests']` and tests elsewhere are not executed).\n"
         "Dependency manifests (`frontend/package.json`, `frontend/package-lock.json`, `backend/requirements.txt`) "
         "are read-only and you CANNOT install new packages.\n"
         "Use ONLY already-installed packages (Frontend: react, react-dom, react-router-dom, axios, native fetch, "

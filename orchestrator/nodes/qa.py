@@ -43,6 +43,13 @@ def qa_reviewer(
             f"Files:\n{json.dumps(slice_files, indent=2, ensure_ascii=False)}"
         )
 
+    qa_feedback = (state.get("qa_feedback") or "").strip()
+    feedback_section = (
+        f"# Active Human / Previous QA Feedback To Verify\n{qa_feedback}\n\n"
+        if qa_feedback
+        else ""
+    )
+
     slice_json = json.dumps(current_slice.model_dump(mode="json"), indent=2, ensure_ascii=False)
     prompt = (
         "You are an independent QA & Application Security Reviewer.\n"
@@ -50,12 +57,14 @@ def qa_reviewer(
         "1. Slice tasks and acceptance criteria\n"
         "2. Exact openAPI.yaml contract compliance (routes, HTTP status codes, exact JSON property names and types, ErrorCode enum values)\n"
         "3. Security best practices (server-side RBAC, auth checks, input validation, no data leaks, no SQLi/XSS)\n"
-        "4. Automated test coverage and test pass status (if tests failed, `passed` MUST be False)\n\n"
+        "4. Automated test coverage and test pass status (if tests failed, `passed` MUST be False)\n"
+        "5. Every item in Active Human / Previous QA Feedback (if present, verify the actual application/UI code fixes each item—do NOT pass if any feedback point was only tested or skipped)\n\n"
         "IMPORTANT REVIEW & FIX-RECOMMENDATION RULES:\n"
-        "- If any automated test failed or any contract/security check failed, perform a step-by-step root-cause trace across the provided files (check imports, dependency injection, shared global/in-memory state between tests, DB persistence, and exact schema field names).\n"
+        "- If any automated test failed or any contract/security/feedback check failed, perform a step-by-step root-cause trace across the provided files (check imports, dependency injection, shared global/in-memory state between tests, DB persistence, and exact schema field names).\n"
         "- In `fix_instructions`, write concrete, numbered, actionable step-by-step fix instructions naming the exact file paths, functions/classes, and exact changes required so the developer can fix the root cause immediately without guessing.\n"
         "- Do NOT give vague advice like 'inspect X' or 'check Y'—explain WHY it failed and WHAT exact change fixes it.\n"
         "- Dependency manifests (`frontend/package.json`, `frontend/package-lock.json`, `backend/requirements.txt`) are read-only and the developer CANNOT run `npm install` or `pip install`. NEVER instruct the developer to modify those files or add new third-party dependencies; use only the pre-installed stack (react, react-router-dom, axios, fetch, tailwindcss, vitest, fastapi, sqlalchemy, pyjwt, pydantic, pytest, httpx).\n\n"
+        f"{feedback_section}"
         f"# Active Feature Slice\n{slice_json}\n\n"
         f"# Relevant OpenAPI Excerpt\n```yaml\n{openapi_excerpt}\n```\n\n"
         f"# Team Lead Handoff Package\n{handoff_context}\n"

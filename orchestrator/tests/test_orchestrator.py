@@ -1063,3 +1063,38 @@ def test_prompts_enforce_no_new_dependencies_rule(temp_workspace: Settings):
     state["qa_handoff_context"] = "Tests passed: True"
     qa_reviewer(state, settings=temp_workspace, llm=DummyQALLM())
     assert "NEVER instruct the developer to modify those files or add new third-party dependencies" in captured_qa_prompts[0]
+
+
+def test_backend_app_tests_writes_blocked_and_qa_sees_feedback(temp_workspace: Settings):
+    broad_allowed = ["backend/", "frontend/"]
+    tools = {t.name: t for t in make_worker_tools(broad_allowed, repo_root=temp_workspace.repo_root)}
+    blocked = tools["write_file"].invoke(
+        {"file_path": "backend/app/tests/test_hidden.py", "content": "def test_x(): pass\n"}
+    )
+    assert "backend/tests/" in blocked
+    assert not (temp_workspace.repo_root / "backend/app/tests/test_hidden.py").exists()
+
+    allowed = tools["write_file"].invoke(
+        {"file_path": "backend/tests/test_real.py", "content": "def test_x(): pass\n"}
+    )
+    assert allowed.startswith("OK:")
+
+    captured_qa_prompts: list[str] = []
+
+    class DummyQALLM:
+        def with_structured_output(self, schema, include_raw=False):
+            def _invoke(prompt):
+                captured_qa_prompts.append(str(prompt))
+                report = QAReport(cycle=1, passed=True, summary="ok", issues=[], security_findings=[], fix_instructions=[])
+                return {"parsed": report, "raw": AIMessage(content="ok")} if include_raw else report
+
+            return RunnableLambda(_invoke)
+
+    slices = _sample_three_slices()
+    state = create_initial_state()
+    state["backlog"] = slices
+    state["current_slice_id"] = "slice-1"
+    state["qa_handoff_context"] = "Tests passed: True"
+    state["qa_feedback"] = "HUMAN_FEEDBACK_CHECK_PROGRAMS_UI"
+    qa_reviewer(state, settings=temp_workspace, llm=DummyQALLM())
+    assert "HUMAN_FEEDBACK_CHECK_PROGRAMS_UI" in captured_qa_prompts[0]

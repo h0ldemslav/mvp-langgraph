@@ -111,6 +111,8 @@ def _is_within_worker_write_ceiling(rel: Path) -> bool:
     rel_posix = rel.as_posix()
     if rel.name in FORBIDDEN_WRITE_FILES or rel_posix in FORBIDDEN_WRITE_FILES:
         return False
+    if rel_posix == "backend/app/tests" or rel_posix.startswith("backend/app/tests/"):
+        return False
     if rel_posix in WORKER_WRITE_ROOT_FILES:
         return True
     return len(rel.parts) >= 2 and rel.parts[0] in WORKER_WRITE_ROOT_DIRS
@@ -152,6 +154,12 @@ def is_path_allowed(
 
     rel_target = resolved_target.relative_to(root)
     if not _is_within_worker_write_ceiling(rel_target):
+        if rel_target.as_posix() == "backend/app/tests" or rel_target.as_posix().startswith("backend/app/tests/"):
+            return (
+                False,
+                "Permission denied: write backend pytest tests under 'backend/tests/', not 'backend/app/tests/' "
+                "(pyproject.toml configures testpaths=['tests']).",
+            )
         return (
             False,
             f"Permission denied: '{file_path}' is outside allowed repository write roots "
