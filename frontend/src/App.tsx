@@ -48,7 +48,7 @@ function MainContent() {
       </div>
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 py-6">
         {view === 'events' && <EventList />}
-        {view === 'programs' && <ProgramsView eventId={defaultEventId} />}
+        {view === 'programs' && <ProgramsView eventId={defaultEventId} onOpenLogin={() => setIsLoginOpen(true)} />}
         {view === 'my-registration' && (
           <ProtectedRoute onRequireLogin={() => setIsLoginOpen(true)}>
             <RegistrationDetailView />

@@ -17,12 +17,12 @@
 | **US-F4.4** | Odebrání člena vedoucím | `DELETE /events/{eventId}/groups/{groupId}/members/{registrationId}` | `GroupManagementView.tsx` | `test_groups.py` |
 | **US-F5.1** | Výpočet plnoletosti a ochrana nezletilých | `POST /events/{eventId}/registrations`, `POST /events/{eventId}/groups/join` | `RegistrationModal.tsx`, `GroupManagementView.tsx` | `test_groups.py` |
 | **US-F5.2** | Zákaz registrace nezletilého jako vedoucího | `POST /events/{eventId}/registrations` | `RegistrationModal.tsx` | `test_groups.py` |
-| **US-F7.1** | Správa programů a úprava kapacity | `POST /events/{eventId}/programs`, `PATCH /events/{eventId}/programs/{programId}` | `ProgramsView.tsx` | `test_slice4_programs.py` |
+| **US-F7.1** | Správa programů a úprava kapacity | `POST /events/{eventId}/programs`, `PATCH /events/{eventId}/programs/{programId}` | `ProgramsView.tsx` | `test_slice4_programs.py`, `test_slice4_roles_validation.py` |
 | **US-F7.2** | Veřejný katalog programů | `GET /events/{eventId}/programs` | `ProgramsView.tsx` | `test_slice4_programs.py` |
-| **US-F7.3** | Atomické přihlášení a odhlášení | `POST /events/{eventId}/programs/{programId}/signups`, `DELETE .../signups/me` | `ProgramsView.tsx` | `test_slice4_programs.py`, `test_slice4_concurrency.py` |
+| **US-F7.3** | Atomické přihlášení a odhlášení | `POST /events/{eventId}/programs/{programId}/signups`, `DELETE .../signups/me` | `ProgramsView.tsx` | `test_slice4_programs.py`, `test_slice4_concurrency.py`, `test_slice4_unsignup_window.py` |
 | **US-F7.4** | Kolize, kapacity a SELECT FOR UPDATE | `POST /events/{eventId}/programs/{programId}/signups` | `ProgramsView.tsx` | `test_slice4_programs.py`, `test_slice4_concurrency.py` |
 | **US-F7.5** | Osobní harmonogram účastníka | `GET /events/{eventId}/registrations/me/schedule` | `ProgramsView.tsx` | `test_slice4_programs.py` |
-| **US-F7.6** | Obsazenost a jmenný seznam pro pořadatele | `GET /events/{eventId}/programs/occupancy`, `GET .../signups` | `ProgramsView.tsx` | `test_slice4_programs.py` |
+| **US-F7.6** | Obsazenost a jmenný seznam pro pořadatele | `GET /events/{eventId}/programs/occupancy`, `GET .../signups` | `ProgramsView.tsx` | `test_slice4_programs.py`, `test_slice4_program_team_restrictions.py` |
 | **US-F8.1** | Založení akce administrátorem | `POST /events` | `EventList.tsx` | `test_events.py` |
 | **NFR-1/2** | Zátěžové transakční přihlašování | `POST /events/{eventId}/programs/{programId}/signups` (SELECT FOR UPDATE) | `ProgramsView.tsx` | `test_slice4_concurrency.py` |
 | **NFR-7** | Uživatelské rozhraní v češtině | Celý backend i frontend | Všechny komponenty (cs) | Vitest & Pytest |

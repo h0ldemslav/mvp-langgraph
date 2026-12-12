@@ -18,4 +18,4 @@
 
 ## 5. Zátěžové transakční přihlašování na programy a harmonogram (Slice 4)
 - **Rozhodnutí:** Využití PostgreSQL řádkového zámku (`WITH FOR UPDATE`) v transakčním bloku pro endpoint `POST /events/{eventId}/programs/{programId}/signups`.
-- **Odůvodnění:** Zaručuje absolutní transakční konzistenci a atomicitu při souběžném přihlašování stovek účastníků na omezenou kapacitu programů bez překročení kapacity nebo selhání serveru (HTTP 5xx). Ošetřuje také časové kolize programů (`PROGRAM_TIME_CONFLICT`), stav registrace (`REGISTRATION_NOT_COMPLETED`) a okna výběru (`PROGRAM_SELECTION_CLOSED`).
+- **Odůvodnění:** Zaručuje absolutní transakční konzistenci a atomicitu při souběžném přihlašování stovek účastníků na omezenou kapacitu programů bez překročení kapacity nebo selhání serveru (HTTP 5xx). Ošetřuje také časové kolize programů (`PROGRAM_TIME_CONFLICT`), stav registrace (`REGISTRATION_NOT_COMPLETED`) a okna výběru (`PROGRAM_SELECTION_CLOSED`). Role `program_team` má přístup k přehledu obsazenosti (`/programs/occupancy`), ale nikoli ke jmennému seznamu přihlášených nebo mazání programů (pouze `organizer` a `admin`).

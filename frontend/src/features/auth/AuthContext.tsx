@@ -5,6 +5,7 @@ interface AuthContextType {
   user: AuthUser | null;
   loading: boolean;
   prefill: any | null;
+  login: (token: string, user: AuthUser) => void;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   setPrefill: (prefill: any) => void;
@@ -41,6 +42,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     fetchUser();
   }, []);
 
+  const login = (token: string, userData: AuthUser) => {
+    localStorage.setItem('junak_token', token);
+    setUser(userData);
+  };
+
   const logout = async () => {
     try {
       await logoutUser();
@@ -54,7 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, prefill, logout, refreshUser: fetchUser, setPrefill }}>
+    <AuthContext.Provider value={{ user, loading, prefill, login, logout, refreshUser: fetchUser, setPrefill }}>
       {children}
     </AuthContext.Provider>
   );

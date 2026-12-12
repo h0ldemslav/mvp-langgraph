@@ -63,9 +63,17 @@ class ProgramInput(BaseModel):
     availableForRoles: List[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def validate_program_dates(self) -> ProgramInput:
+    def validate_program_input(self) -> ProgramInput:
         if self.startsAt >= self.endsAt:
             raise ValueError("startsAt must be < endsAt")
+        
+        valid_roles = {"participant", "group_leader"}
+        if self.availableForRoles is not None:
+            if len(self.availableForRoles) != len(set(self.availableForRoles)):
+                raise ValueError("availableForRoles must have unique items")
+            for r in self.availableForRoles:
+                if r not in valid_roles:
+                    raise ValueError(f"Invalid role: {r}. Must be one of participant, group_leader")
         return self
 
 class ProgramPatch(BaseModel):
@@ -78,6 +86,17 @@ class ProgramPatch(BaseModel):
     availableForRoles: Optional[List[str]] = None
 
     model_config = ConfigDict(min_properties=1)
+
+    @model_validator(mode="after")
+    def validate_program_patch(self) -> ProgramPatch:
+        valid_roles = {"participant", "group_leader"}
+        if self.availableForRoles is not None:
+            if len(self.availableForRoles) != len(set(self.availableForRoles)):
+                raise ValueError("availableForRoles must have unique items")
+            for r in self.availableForRoles:
+                if r not in valid_roles:
+                    raise ValueError(f"Invalid role: {r}. Must be one of participant, group_leader")
+        return self
 
 def format_program(p: ProgramDB, db: Session, user_reg_id: Optional[uuid.UUID] = None) -> dict:
     signed_up_count = db.query(ProgramSignupDB).filter(ProgramSignupDB.program_id == p.id).count()
@@ -124,6 +143,21 @@ def check_user_program_team_or_organizer(user: UserDB, event: EventDB, db: Sessi
     if reg:
         roles = reg.roles.split(",") if reg.roles else []
         if "organizer" in roles or "program_team" in roles or "admin" in roles:
+            return True
+    return False
+
+def check_user_organizer_or_admin(user: UserDB, event: EventDB, db: Session) -> bool:
+    if user.is_admin:
+        return True
+    if event.main_organizer_user_id == user.id:
+        return True
+    reg = db.query(RegistrationDB).filter(
+        RegistrationDB.event_id == event.id,
+        RegistrationDB.user_id == user.id
+    ).first()
+    if reg:
+        roles = reg.roles.split(",") if reg.roles else []
+        if "organizer" in roles or "admin" in roles:
             return True
     return False
 
@@ -371,8 +405,9 @@ def delete_program(
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    if not check_user_program_team_or_organizer(current_user, event, db):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    # DELETE program must be allowed only for organizer or admin
+    if not check_user_organizer_or_admin(current_user, event, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only organizer or admin can delete programs")
 
     program = db.query(ProgramDB).filter(ProgramDB.id == prog_uuid, ProgramDB.event_id == ev_uuid).first()
     if not program:
@@ -501,6 +536,11 @@ def unsignup_program(
     if not reg:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Registration not found")
 
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if event.program_selection_starts_at and event.program_selection_closes_at:
+        if now < event.program_selection_starts_at or now > event.program_selection_closes_at:
+            return raise_program_problem(409, ErrorCode.PROGRAM_SELECTION_CLOSED, "Program selection window is closed")
+
     signup = db.query(ProgramSignupDB).filter(
         ProgramSignupDB.program_id == prog_uuid,
         ProgramSignupDB.registration_id == reg.id
@@ -529,8 +569,9 @@ def get_program_signups_list(
     if not event:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found")
 
-    if not check_user_program_team_or_organizer(current_user, event, db):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
+    # GET program signups list must be restricted ONLY to organizer or admin (program_team gets 403)
+    if not check_user_organizer_or_admin(current_user, event, db):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Only organizer or admin can view program signups list")
 
     program = db.query(ProgramDB).filter(ProgramDB.id == prog_uuid, ProgramDB.event_id == ev_uuid).first()
     if not program:
