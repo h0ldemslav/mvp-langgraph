@@ -16,6 +16,7 @@ export function EventList() {
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newCapacity, setNewCapacity] = useState('100');
+  const [newMaxGroupSize, setNewMaxGroupSize] = useState('15');
   const [newStartDate, setNewStartDate] = useState('2025-06-01T09:00');
   const [newEndDate, setNewEndDate] = useState('2025-06-05T17:00');
   const [newRegOpens, setNewRegOpens] = useState('2025-01-01T00:00');
@@ -72,7 +73,7 @@ export function EventList() {
         registrationOpensAt: regOpens.toISOString(),
         registrationClosesAt: regCloses.toISOString(),
         capacity: newCapacity ? parseInt(newCapacity, 10) : null,
-        maxGroupSize: 15,
+        maxGroupSize: newMaxGroupSize ? parseInt(newMaxGroupSize, 10) : null,
         organizerUserIds: user ? [user.id] : ["11111111-1111-4111-8111-111111111111"],
         openRoles: ['participant', 'group_leader'],
       });
@@ -131,6 +132,7 @@ export function EventList() {
           <div className="text-xs text-gray-500 mb-4 space-y-1">
             <p><strong>Registrace od:</strong> {new Date(selectedEventForDetail.registrationOpensAt).toLocaleString('cs-CZ')}</p>
             <p><strong>Registrace do:</strong> {new Date(selectedEventForDetail.registrationClosesAt).toLocaleString('cs-CZ')}</p>
+            <p><strong>Max. velikost skupiny (maxGroupSize):</strong> {selectedEventForDetail.maxGroupSize !== undefined && selectedEventForDetail.maxGroupSize !== null ? selectedEventForDetail.maxGroupSize : 'Neomezeno'}</p>
           </div>
           <div className="flex gap-4">
             {isRegOpen ? (
@@ -204,6 +206,7 @@ export function EventList() {
                     <p><strong>Začátek:</strong> {new Date(ev.startDate).toLocaleDateString('cs-CZ')}</p>
                     <p><strong>Konec:</strong> {new Date(ev.endDate).toLocaleDateString('cs-CZ')}</p>
                     <p><strong>Kapacita:</strong> {ev.capacity !== undefined && ev.capacity !== null ? ev.capacity : 'Neomezeno'}</p>
+                    <p><strong>Max. velikost skupiny:</strong> {ev.maxGroupSize !== undefined && ev.maxGroupSize !== null ? ev.maxGroupSize : 'Neomezeno'}</p>
                     <p><strong>Registrace od:</strong> {new Date(ev.registrationOpensAt).toLocaleDateString('cs-CZ')}</p>
                     <p><strong>Registrace do:</strong> {new Date(ev.registrationClosesAt).toLocaleDateString('cs-CZ')}</p>
                   </div>
@@ -283,12 +286,23 @@ export function EventList() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block font-medium text-gray-700 mb-1">Kapacita</label>
+                  <label className="block font-medium text-gray-700 mb-1">Kapacita akce</label>
                   <input
                     type="number"
                     value={newCapacity}
                     onChange={(e) => setNewCapacity(e.target.value)}
                     className="w-full border border-gray-300 rounded p-2"
+                    placeholder="Neomezeno"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-gray-700 mb-1">Max. velikost skupiny (maxGroupSize)</label>
+                  <input
+                    type="number"
+                    value={newMaxGroupSize}
+                    onChange={(e) => setNewMaxGroupSize(e.target.value)}
+                    className="w-full border border-gray-300 rounded p-2"
+                    placeholder="Neomezeno"
                   />
                 </div>
               </div>
@@ -323,7 +337,7 @@ export function EventList() {
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-gray-700 mb-1">Registrace do</label>
+                  <label className="block font-medium text-gray-700 soub mb-1">Registrace do</label>
                   <input
                     type="datetime-local"
                     value={newRegCloses}
